@@ -7,8 +7,8 @@ const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Contro
 export async function GET(){return reply({service:'PandaTogether device API',version:5});}
 
 export async function POST(request){
-  const id=deviceAuth(request);
-  if(!id)return reply({error:'Device authentication failed.'},401);
+  const {id,status}=deviceAuth(request);
+  if(!id)return reply({error:status===503?'Device service configuration unavailable.':'Device authentication failed.'},status);
   let body;
   try{body=await request.json();}catch{return reply({error:'Invalid JSON.'},400);}
   if(!body || !['poll','delivered','read','send'].includes(body.action))return reply({error:'Invalid action.'},400);
