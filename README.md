@@ -6,14 +6,14 @@ An open-source prototype for paired ESP32-S3 companion robots. A touch on one de
 
 - Hardware prototype: touch reactions and ASCII text over MQTT tested on one pair.
 - Web MVP: email/password login, paired-account authorization, message storage and live MQTT publishing.
-- Not yet implemented: automatic offline replay, device acknowledgments, touch-event history, live presence, offline phone outbox, 3D-printable enclosure.
-- Web code is a starter and has not yet been integration-tested or deployed.
+- V5 backend: opt-in offline inbox, durable delivery/read acknowledgments, device authentication and touch-message API. Requires V5 firmware and integration testing before enabling the queue.
+- Not yet implemented: V5 device firmware in this repository, offline phone outbox, durable LCD seen notifications and 3D-printable enclosure.
 
 ## Architecture
 
 Phone → Next.js API → Supabase (RLS-protected history) → MQTT broker → receiving ESP32.
 
-The backend validates a Supabase access token and derives the recipient from the user's linked device. MQTT credentials never go to the browser. MQTT broker acknowledgment is not a device receipt. Messages are saved before attempting delivery; automatic retry is a future feature.
+The backend validates a Supabase access token and derives the recipient from the user's linked device. MQTT credentials never go to the browser. MQTT broker acknowledgment is not a device receipt. Messages are saved before attempting delivery. Queue-enabled devices retrieve unread messages through a token-authenticated HTTPS endpoint; MQTT is a wake hint, not a receipt.
 
 ## Hardware
 
@@ -28,7 +28,7 @@ Two ESP32-S3 SuperMini boards, ST7789 240×240 displays, TTP223 capacitive touch
 5. Run `npm run dev`. Open the displayed localhost URL, sign in and send a message while both devices are online. Use `npm run build` before deploying.
 6. For Vercel, import the repository and set the environment variables from the example in the dashboard. Never commit real values.
 
-The current wire protocol uses LOVE, MISS, SORRY, KISS, HUG, MORNING, NIGHT or TEXT: followed by up to 80 printable ASCII characters. Messages are not retained on the broker. Real offline delivery requires a device queue retrieval/acknowledgment protocol.
+The current wire protocol uses LOVE, MISS, SORRY, KISS, HUG, MORNING, NIGHT or TEXT: followed by up to 80 printable ASCII characters. Messages are not retained on the broker. V5 adds QUEUE and SEEN:<uuid> MQTT hints. See [V5 device API](docs/v5-device-api.md) for the queue retrieval and acknowledgment protocol. Apply [the V5 migration](database/v5_queue.sql) and set the device tokens before enabling queues. The old firmware must stay on legacy mode.
 
 ## Security
 

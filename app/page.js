@@ -53,12 +53,14 @@ export default function Home() {
       if(!active)return;
       if(error || !p){setProfile(null);setNotice('This account is not linked to a Panda. Contact the project owner.');setLoading(false);return;}
       setProfile(p);
-      const {data,error:historyError}=await db.from('messages').select('id,sender_device,recipient_device,payload,created_at,delivered_at,read_at').order('created_at',{ascending:false}).limit(50);
+      const {data,error:historyError}=await db.from('messages').select('id,sender_device,recipient_device,payload,created_at,delivered_at,read_at,delivery_mode').order('created_at',{ascending:false}).limit(50);
       if(active){if(!historyError)setRows(data||[]);setLoading(false);}
     }
     refresh();
-    const timer=setInterval(refresh,10000);
-    return ()=>{active=false;clearInterval(timer);};
+    const visibleRefresh=()=>{if(document.visibilityState==='visible')refresh();};
+    const timer=setInterval(visibleRefresh,20000);
+    document.addEventListener('visibilitychange',visibleRefresh);
+    return ()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',visibleRefresh);};
   },[db,uid]);
   async function login(e){
     e.preventDefault();setBusy(true);setNotice('');
@@ -81,9 +83,9 @@ export default function Home() {
       const result=await fetch('/api/messages',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+s.access_token},body:JSON.stringify({payload})});
       const data=await result.json();
       if(!result.ok){setNotice(data.error||'Unable to save message.');return;}
-      setNotice(data.brokerAccepted?'Saved and sent to MQTT. Device receipt not confirmed.':'Saved in history. Live delivery unavailable; automatic replay is not enabled yet.');
+      setNotice(data.queued?'Saved. Your partner’s Panda will display this message when available.':data.brokerAccepted?'Saved and sent to MQTT. Device receipt not confirmed.':'Saved in history. Live delivery unavailable for the current firmware.');
       if(payload.startsWith('TEXT:'))setMessage('');
-      const {data:history}=await db.from('messages').select('id,sender_device,recipient_device,payload,created_at,delivered_at,read_at').order('created_at',{ascending:false}).limit(50);
+      const {data:history}=await db.from('messages').select('id,sender_device,recipient_device,payload,created_at,delivered_at,read_at,delivery_mode').order('created_at',{ascending:false}).limit(50);
       if(history)setRows(history);
     }catch{setNotice('Connection interrupted. Check history before sending again.');}
     finally{setBusy(false);}
@@ -100,7 +102,7 @@ export default function Home() {
     {!db ? <section className="panel">Set the Supabase environment variables to enable login.</section> : !ready ? <section className="panel">Loading…</section> : !session ? <form className="panel" onSubmit={login}><h2>Welcome back</h2><label>Email<input type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy} className="primary">Sign in</button><p className="hint">Private accounts only.</p></form> : !profile ? <section className="panel">{loading?'Loading your Panda…':'No linked Panda.'}</section> : <>
     <section className="panel"><div className="eyebrow">HELLO, {profile.display_name}</div><h2>Send to {recipient}</h2><div className="reactions">{reactions.map(([code,emoji,text])=><button key={code} disabled={busy} onClick={()=>send(code)}><span>{emoji}</span>{text}</button>)}</div>
     <form onSubmit={e=>{e.preventDefault();if(message.trim())send('TEXT:'+message.trim());}}><label>Something special<textarea maxLength={80} rows={3} placeholder="Write a little message…" value={message} onChange={e=>setMessage(e.target.value)}/></label><p className="hint">{message.length}/80 · English/ASCII for the current LCD</p><button className="primary" disabled={busy||!message.trim()}>Send message</button></form></section>
-    <section className="panel"><h2>Message history</h2><p className="hint">Saved web messages. Touch events and automatic offline replay are not connected yet.</p>{rows.length===0?<p>No messages yet.</p>:rows.map(r=><article key={r.id} className={'message '+(r.sender_device===profile.device_id?'out':'in')}><small>{r.sender_device===profile.device_id?'You':'Your partner'} · {new Date(r.created_at).toLocaleString()}</small><p>{label(r.payload)}</p><small>{r.read_at?'Read':r.delivered_at?'Delivered':'Saved · receipt unconfirmed'}</small></article>)}</section>
+    <section className="panel"><h2>Message history</h2><p className="hint">Queued messages wait for the receiving Panda. Older messages have no verified receipt.</p>{rows.length===0?<p>No messages yet.</p>:rows.map(r=><article key={r.id} className={'message '+(r.sender_device===profile.device_id?'out':'in')}><small>{r.sender_device===profile.device_id?'You':'Your partner'} · {new Date(r.created_at).toLocaleString()}</small><p>{label(r.payload)}</p><small className={r.read_at?'seen':''}>{r.read_at?'✓✓ Seen · '+new Date(r.read_at).toLocaleString():r.delivered_at?'✓✓ Delivered':r.delivery_mode==='queued'?'◷ Pending':'Saved · receipt unconfirmed'}</small></article>)}</section>
     </>}
     {notice&&<div className="notice" role="status">{notice}</div>}
     <footer>Made for little moments, wherever you are.</footer>

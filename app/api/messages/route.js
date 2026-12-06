@@ -1,34 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
-import mqtt from 'mqtt';
-import { randomUUID } from 'node:crypto';
+import { adminClient, valid, publish, destination } from '../../../lib/server-panda';
 
 export const runtime = 'nodejs';
 export const maxDuration = 20;
 
-const presets = new Set(['LOVE','MISS','SORRY','KISS','HUG','MORNING','NIGHT']);
-function valid(p) {
-  return typeof p==='string' && (presets.has(p) || (p.startsWith('TEXT:') && /^[ -~]{1,80}$/.test(p.slice(5)) && p.slice(5).trim().length>0));
-}
-function publish(topic,payload) {
-  const {MQTT_HOST, MQTT_PORT='8883', MQTT_USERNAME, MQTT_PASSWORD, MQTT_CA_PEM}=process.env;
-  if(!MQTT_HOST || !MQTT_USERNAME || !MQTT_PASSWORD) return Promise.resolve(false);
-  return new Promise(resolve=>{
-    let client, timer, done=false;
-    function finish(ok){
-      if(done)return;
-      done=true;clearTimeout(timer);
-      if(client)client.end(true);
-      resolve(ok);
-    }
-    try {
-      client=mqtt.connect({protocol:'mqtts',host:MQTT_HOST,port:Number(MQTT_PORT),username:MQTT_USERNAME,password:MQTT_PASSWORD,clientId:'web-'+randomUUID(),clean:true,reconnectPeriod:0,connectTimeout:5000,rejectUnauthorized:true,...(MQTT_CA_PEM?{ca:MQTT_CA_PEM.replace(/\\n/g,'\n')}:{})});
-      timer=setTimeout(()=>finish(false),7000);
-      client.on('error',()=>finish(false));
-      client.on('close',()=>finish(false));
-      client.once('connect',()=>client.publish(topic,payload,{qos:1,retain:false},err=>finish(!err)));
-    }catch{finish(false);}
-  });
-}
 export async function POST(request){
   const auth=request.headers.get('authorization')||'';
   if(!auth.startsWith('Bearer '))return Response.json({error:'Sign in required.'},{status:401});
@@ -44,11 +19,15 @@ export async function POST(request){
     const {data:profile,error:profileError}=await db.from('profiles').select('device_id').eq('id',user.id).maybeSingle();
     if(profileError||!['PANDA_01','PANDA_02'].includes(profile?.device_id))return Response.json({error:'Account is not authorized.'},{status:403});
     const recipient=profile.device_id==='PANDA_01'?'PANDA_02':'PANDA_01';
-    const {data:device,error:deviceError}=await db.from('devices').select('mqtt_topic').eq('id',recipient).single();
-    if(deviceError||!device?.mqtt_topic)return Response.json({error:'Recipient configuration missing.'},{status:503});
-    const {data:row,error:saveError}=await db.from('messages').insert({sender_device:profile.device_id,recipient_device:recipient,payload:body.payload}).select('id').single();
+    const device=await destination(db,recipient);
+    const queued=device.queue_enabled===true;
+    const message={sender_device:profile.device_id,recipient_device:recipient,payload:body.payload};
+    // Legacy devices keep the existing user-scoped insert and MQTT behavior.
+    const writer=queued?adminClient():db;
+    if(queued)message.delivery_mode='queued';
+    const {data:row,error:saveError}=await writer.from('messages').insert(message).select('id').single();
     if(saveError||!row)return Response.json({error:'Message could not be saved.'},{status:500});
-    const brokerAccepted=await publish(device.mqtt_topic,body.payload);
-    return Response.json({id:row.id,brokerAccepted});
+    const brokerAccepted=await publish(device.mqtt_topic,queued?'QUEUE':body.payload);
+    return Response.json({id:row.id,brokerAccepted,queued});
   }catch{return Response.json({error:'Request interrupted. Check message history before retrying.'},{status:500});}
 }
