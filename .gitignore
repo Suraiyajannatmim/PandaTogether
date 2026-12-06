@@ -1,0 +1,12 @@
+node_modules/
+.next/
+out/
+.env*
+!.env.example
+.vercel/
+*.pem
+*.key
+secrets.h
+config.local.h
+.DS_Store
+npm-debug.log*
