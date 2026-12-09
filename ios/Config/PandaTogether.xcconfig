@@ -1,0 +1,17 @@
+// PandaTogether build configuration (no secrets in this file).
+// Your own values go in Config/Secrets.xcconfig (git-ignored), which overrides these.
+// Note: in .xcconfig files "//" starts a comment, so URLs are written https:/$()/host
+
+// Apple: your Personal Team ID (Xcode > Settings > Accounts) and a globally unique bundle ID.
+PT_TEAM_ID =
+PT_BUNDLE_ID = com.example.pandatogether
+PT_APP_GROUP = group.$(PT_BUNDLE_ID)
+
+// Supabase project (public values only: URL and publishable/anon key).
+PT_SUPABASE_URL =
+PT_SUPABASE_KEY =
+
+// The existing Vercel deployment (also used as the web-app fallback link).
+PT_API_BASE_URL = https:/$()/panda-together.vercel.app
+
+#include? "Secrets.xcconfig"

@@ -55,3 +55,23 @@ Tick these after flashing (docs/FIRMWARE.md) and deploying the preview.
 - [ ] Turn on notifications on both phones. Test: a new message, a seen receipt, and a Panda back online.
 - [ ] Our space: set your dates, add a memory with a photo, and add a private note. Confirm your partner can't see the private note.
 - [ ] Settings: change the idle screen to the clock. The Panda changes within seconds (via MQTT `CONFIG`) or at most 60 s.
+
+## D. Native iPhone app (v7)
+
+| Check | How | Result |
+|---|---|---|
+| Swift sources are structurally valid: balanced (), [] and {}, strings and interpolation, plus known pitfalls | `python3 ios/tools/check_swift.py` (self-tested against planted errors) | **Pass**, 24 files |
+| Xcode project parses; both targets, the shared sources, assets and the embedded widget are wired | `python3 ios/tools/check_pbxproj.py` | **Pass** |
+| Info.plists, entitlements and asset catalogs are valid | plistlib / JSON | **Pass** |
+| **Compiles with real Xcode** | `.github/workflows/ios-build.yml` on a GitHub-hosted Mac | **Not run yet.** It runs on the first push. Swift can't be compiled in the Linux environment where this was written. |
+
+Needs your Mac and iPhones:
+- [ ] Build and run on both iPhones from Xcode (free Personal Team).
+- [ ] Sign in on each phone; Mim shows pink, Ashraful shows blue.
+- [ ] Send from the phone; the Panda shows it; the phone shows Sent, then Delivered, then Seen after tapping the Panda.
+- [ ] Tap a Panda; with the app open, the message appears within about a second.
+- [ ] Face ID lock appears after leaving the app for more than 10 seconds.
+- [ ] Add both widgets; the medium widget's Love button sends without opening the app.
+- [ ] "Hey Siri, send love with PandaTogether."
+- [ ] Set your dates; the anniversary reminders appear under pending notifications (or arrive on the day).
+- [ ] After 6 days, the expiry reminder arrives; pressing Run in Xcode renews the app without losing data.

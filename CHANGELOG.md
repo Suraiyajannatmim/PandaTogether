@@ -1,5 +1,23 @@
 # Changelog
 
+## 7.0.0 (iOS): 2026-12-10
+
+### Native iPhone app (`ios/`)
+- A SwiftUI app with no third-party packages, signed with a free Apple Personal Team.
+- Uses the existing v6 Supabase database, sign-in and Vercel APIs. The backend, the web app and the Panda firmware are unchanged.
+- Home, Messages, Expressions, Our space and Settings, at parity with the web app. The LCD faces are redrawn natively with the firmware's geometry.
+- Real time while the app is open, through a Supabase Realtime websocket, with 20-second polling as a fallback.
+- Face ID or passcode app lock. The session is stored in the Keychain (shared with the widget through the App Group).
+- Widgets: **Our Pandas** (small and medium, with interactive Love / Miss / Hug buttons) and **Together** (Home Screen plus Lock Screen).
+- Siri and Shortcuts: send any of the 20 expressions, check the Pandas, ask how many days you've been together.
+- Local notifications:
+  - anniversary and birthday reminders, scheduled on the device;
+  - new-message and seen alerts from background refresh;
+  - a reminder before the free 7-day signature expires.
+- Custom app icon and launch screen, a pink or blue theme per person, and dark mode.
+- A GitHub Actions macOS workflow compiles the app on every push at no cost. Project generator and structural checkers are in `ios/tools/`.
+
+
 ## 6.0.0 — 2026-12-09
 
 ### Mobile app (PWA)

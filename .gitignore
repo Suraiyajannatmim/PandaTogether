@@ -11,3 +11,10 @@ config.local.h
 .DS_Store
 npm-debug.log*
 previews/
+
+# iOS
+ios/Config/Secrets.xcconfig
+ios/**/xcuserdata/
+ios/**/*.xcuserstate
+ios/DerivedData/
+ios/build/

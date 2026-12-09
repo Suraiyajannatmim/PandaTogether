@@ -10,6 +10,7 @@ Two internet-connected panda robots for a couple, plus a private mobile app. A t
 
 | Part | Folder | Notes |
 |---|---|---|
+| **Native iPhone app (SwiftUI)** | `ios/` | Built from Xcode with a free Apple account; widgets, Siri, Face ID, real-time updates. See [ios/README.md](ios/README.md) |
 | Mobile app (installable PWA) | `app/`, `components/` | Next.js; Home, Messages, Expressions, Our space, Settings; light and dark mode; push notifications |
 | Server API | `app/api/` | Device API (protocol 6, V5-compatible), messages, settings, push, cron, diagnostics |
 | Database | `database/` | Supabase schema, the V5 queue migration, the **v6 upgrade** (additive), optional scheduler |

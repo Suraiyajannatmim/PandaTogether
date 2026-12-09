@@ -1,0 +1,40 @@
+# Compiles the native iOS app on a GitHub-hosted Mac (free for public repositories).
+# Unsigned simulator build: proves the Swift code compiles without any Apple account.
+name: iOS build
+
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios-build.yml"]
+  pull_request:
+    paths: ["ios/**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Structural checks
+        run: |
+          python3 ios/tools/check_swift.py
+          python3 ios/tools/check_pbxproj.py
+
+      - name: Project file is up to date
+        run: |
+          python3 ios/tools/generate_xcodeproj.py
+          git diff --exit-code -- ios/PandaTogether.xcodeproj
+
+      - name: Placeholder configuration (no real values in CI)
+        run: cp ios/Config/Secrets.example.xcconfig ios/Config/Secrets.xcconfig
+
+      - name: Build app and widget for the iOS Simulator (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/PandaTogether.xcodeproj -scheme PandaTogether -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build | tail -80
