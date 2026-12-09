@@ -1,5 +1,20 @@
 # Changelog
 
+## 8.0.0 (clock display): 2026-12-10
+
+### Pandas (firmware 6.1.0, protocol 6, unchanged on the wire)
+- The digital clock is now the default resting screen: large rounded seven-segment digits with faint unlit segments, 12-hour time with AM/PM, weekday, full date and signal bars. It is white on black, with pink or blue accents per Panda. NTP time in Asia/Dhaka, as before.
+- Before NTP syncs, the clock shows `--:--` instead of falling back to the face.
+- Message screen: a header with the sender's name and the time it was sent (from the server's `created_at`). The "1 of N" count moved into the "tap to say seen" hint. The expression art moved down 8 px to make room for the header.
+- The day counter and anniversary countdown fall back to the clock when no start date is set.
+- Unchanged: all 20 expressions, gestures, the offline outbox, the seen queue, MQTT, authentication and settings storage. Settings were already kept in flash across restarts.
+
+### App and server
+- iPhone: a new **Display** screen (Settings → Display) offers Clock, Animated panda face, Relationship day counter, Anniversary countdown and Sleeping mode. A tap saves straight away.
+- Web app: the same five options, with Clock first and as the default.
+- `database/v8_display.sql`: a one-time, recorded switch of Pandas still on the old default to the clock. No messages or other settings are touched.
+- Tests: an ISO timestamp parser host test, and a v8 migration test (applied twice, other settings and messages kept).
+
 ## 7.0.0 (iOS): 2026-12-10
 
 ### Native iPhone app (`ios/`)

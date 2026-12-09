@@ -63,7 +63,7 @@ struct PandaSettings: Codable, Equatable {
     var name = ""
     var cheek = ""
     var face = "smile"
-    var idle = "face"
+    var idle = "clock"            // clock | face | days | anniversary | sleep | rotate
     var clock24 = false
     var tz = "Asia/Dhaka"
     var anim = "lively"

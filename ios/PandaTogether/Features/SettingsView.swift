@@ -25,7 +25,10 @@ struct SettingsView: View {
             DeviceStatusSection(id: id)
             Section("Panda settings") {
                 if store.schemaV6 {
-                    NavigationLink { DeviceSettingsView(deviceId: id) } label: { Label("Look, idle screen, night mode, touch", systemImage: "slider.horizontal.3") }
+                    NavigationLink { DisplayModeView(deviceId: id) } label: {
+                        LabeledContent { Text(DisplayModeOption.title(store.settings[id]?.idle)) } label: { Label("Display", systemImage: "clock") }
+                    }
+                    NavigationLink { DeviceSettingsView(deviceId: id) } label: { Label("Look, clock, night mode, touch", systemImage: "slider.horizontal.3") }
                 } else {
                     Text("Panda settings appear after the v6 database update is applied.").foregroundStyle(Theme.ink2)
                 }
@@ -136,9 +139,15 @@ struct DeviceSettingsView: View {
 
     init(deviceId: String) { self.deviceId = deviceId }
 
+    /// True when nothing on this screen differs from what is saved (the display mode is edited elsewhere).
+    private var unchanged: Bool {
+        let saved = store.settings[deviceId] ?? PandaSettings()
+        var edited = s
+        edited.idle = saved.idle
+        return edited == saved
+    }
+
     private let faces = [("smile", "Gentle smile"), ("happy", "Happy"), ("shy", "Shy blush"), ("love", "Heart eyes"), ("calm", "Calm")]
-    private let idles = [("face", "Animated panda face"), ("clock", "Digital clock"), ("anniversary", "Anniversary countdown"),
-                         ("days", "Days together"), ("sleep", "Sleeping panda"), ("rotate", "Rotate all")]
     private var cheeks: [(String, UInt32)] {
         PandaDevice.find(deviceId).color == "blue"
             ? [("#7EC8FF", 0x7EC8FF), ("#8FB8FF", 0x8FB8FF), ("#6FD3F7", 0x6FD3F7), ("#A9B8FF", 0xA9B8FF)]
@@ -161,7 +170,9 @@ struct DeviceSettingsView: View {
                     }
                 }
                 Picker("Resting face", selection: $s.face) { ForEach(faces, id: \.0) { Text($0.1).tag($0.0) } }
-                Picker("When idle, show", selection: $s.idle) { ForEach(idles, id: \.0) { Text($0.1).tag($0.0) } }
+                NavigationLink { DisplayModeView(deviceId: deviceId) } label: {
+                    LabeledContent("Display", value: DisplayModeOption.title(store.settings[deviceId]?.idle))
+                }
                 Picker("Animation", selection: $s.anim) { Text("Lively").tag("lively"); Text("Calm").tag("calm"); Text("Still").tag("still") }
                 Toggle("24-hour clock", isOn: $s.clock24)
                 Picker("Time zone", selection: $s.tz) { ForEach(TimeZones.all, id: \.0) { Text($0.0).tag($0.0) } }
@@ -188,9 +199,12 @@ struct DeviceSettingsView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button(busy ? "Saving…" : "Save") {
                     busy = true
-                    Task { _ = await store.saveSettings(deviceId, s); busy = false }
+                    // The display mode is chosen on its own screen and saved there; keep the latest one.
+                    var out = s
+                    out.idle = store.settings[deviceId]?.idle ?? s.idle
+                    Task { _ = await store.saveSettings(deviceId, out); busy = false }
                 }
-                .disabled(busy || s == (store.settings[deviceId] ?? PandaSettings()))
+                .disabled(busy || unchanged)
             }
         }
         .onAppear { if !loaded { s = store.settings[deviceId] ?? PandaSettings(); loaded = true } }
@@ -362,5 +376,105 @@ struct DiagnosticsSection: View {
         let ok = (value as? Bool) == true || (value as? String) == "ok"
         let text = (value as? Bool).map { $0 ? "Ready" : "Missing" } ?? ((value as? String) == "ok" ? "Ready" : (value as? String ?? "—"))
         LabeledContent(label) { Text(text).foregroundStyle(ok ? Theme.ok : Theme.warn).fontWeight(.bold) }
+    }
+}
+
+
+// MARK: - Display mode
+
+/// The screens a Panda rests on when no message is waiting. Mirrors IDLE_MODES in lib/device-settings.js.
+struct DisplayModeOption: Identifiable {
+    let id: String
+    let title: String
+    let detail: String
+    let symbol: String
+
+    static let all: [DisplayModeOption] = [
+        DisplayModeOption(id: "clock", title: "Clock", detail: "Time, AM/PM, day and date", symbol: "clock"),
+        DisplayModeOption(id: "face", title: "Animated panda face", detail: "Blinks and glances around", symbol: "face.smiling"),
+        DisplayModeOption(id: "days", title: "Relationship day counter", detail: "Which day together it is today", symbol: "heart.text.square"),
+        DisplayModeOption(id: "anniversary", title: "Anniversary countdown", detail: "Days until your next anniversary", symbol: "calendar.badge.clock"),
+        DisplayModeOption(id: "sleep", title: "Sleeping mode", detail: "A sleeping panda, nothing else", symbol: "moon.zzz"),
+    ]
+
+    static func title(_ id: String?) -> String {
+        let id = id ?? PandaSettings().idle
+        if id == "rotate" { return "Rotate through all" }
+        return all.first { $0.id == id }?.title ?? "Clock"
+    }
+}
+
+/// Picks a Panda's resting screen. A tap saves straight away, so the Panda changes within seconds.
+struct DisplayModeView: View {
+    @EnvironmentObject var store: AppStore
+    let deviceId: String
+    @State private var saving: String?
+
+    init(deviceId: String) { self.deviceId = deviceId }
+
+    private var current: String { store.settings[deviceId]?.idle ?? PandaSettings().idle }
+    private var hasStartDate: Bool { (store.couple?.relationshipStart ?? "").isEmpty == false }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(DisplayModeOption.all) { option in
+                    Button { choose(option.id) } label: { row(option) }
+                        .disabled(saving != nil || store.settings[deviceId] == nil)
+                        .accessibilityAddTraits(current == option.id ? .isSelected : [])
+                }
+                if current == "rotate" {
+                    HStack {
+                        Text("Rotate through all").foregroundStyle(Theme.ink)
+                        Spacer()
+                        Image(systemName: "checkmark").foregroundStyle(store.accent)
+                    }
+                }
+            } header: {
+                Text(store.deviceName(deviceId))
+            } footer: {
+                Text("A new message always replaces this screen until it is tapped as seen. The Panda keeps your choice after a restart.")
+            }
+            if !hasStartDate && (current == "days" || current == "anniversary") {
+                Section {
+                    Text("Add your relationship start date in Our space. Until then the Panda shows the clock.")
+                        .foregroundStyle(Theme.ink2)
+                }
+            }
+            if store.settings[deviceId] == nil {
+                Section { Text("Loading this Panda’s settings…").foregroundStyle(Theme.ink2) }
+            }
+        }
+        .navigationTitle("Display")
+    }
+
+    private func row(_ option: DisplayModeOption) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: option.symbol)
+                .font(.title3)
+                .foregroundStyle(store.accent)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(option.title).foregroundStyle(Theme.ink)
+                Text(option.detail).font(.footnote).foregroundStyle(Theme.ink2)
+            }
+            Spacer()
+            if saving == option.id {
+                ProgressView()
+            } else if current == option.id {
+                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(store.accent)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func choose(_ id: String) {
+        guard id != current, saving == nil, var s = store.settings[deviceId] else { return }
+        s.idle = id
+        saving = id
+        Task {
+            _ = await store.saveSettings(deviceId, s)
+            saving = nil
+        }
     }
 }

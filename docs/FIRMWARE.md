@@ -42,7 +42,7 @@ The sketch **refuses to compile** if a Pink `secrets.h` is used in the Blue fold
 2. Plug in the Panda you are updating and note the new COM port (Tools → Port). Unplug and replug it if you're not sure which port is which.
 3. Open the matching sketch: `PinkPanda.ino` for Mim's Panda, `BluePanda.ino` for Ashraful's.
 4. Check the title bar shows the right sketch, then press **Upload**.
-5. Open Serial Monitor (115200 baud, Newline). You should see `PandaTogether PANDA_0x (...) firmware 6.0.0 starting`. Type `STATUS`.
+5. Open Serial Monitor (115200 baud, Newline). You should see `PandaTogether PANDA_0x (...) firmware 6.1.0 starting`. Type `STATUS`.
 6. Confirm that the device ID, MQTT user and *Board ID* are what you expect, and that the status light is GREEN within about 30 seconds.
 
 What carries over automatically: saved Wi-Fi (no setup needed), unsent outgoing messages and pending "seen" taps from V5 (imported once from V5 storage), and unread messages (the server re-sends them).
@@ -75,7 +75,18 @@ What carries over automatically: saved Wi-Fi (no setup needed), unsent outgoing 
 
 Rules: 30 ms debounce; taps of up to 0.5 s; a 0.42 s gap ends a sequence; four or more taps are ignored; presses of 0.5–1.8 s and 6–10 s are ignored as ambiguous; after any gesture there is a 0.9 s lockout so that one gesture never produces two actions. These rules are covered by 20 host tests (`npm run test:gestures`).
 
+## What the screen shows
+
+- **Clock (default).** A large 12-hour clock with AM/PM, the day of the week and the date. It is white on black, with the colon, weekday and PM in the Panda's own pink or blue. Signal bars in the top right show the connection (see below). Time comes from NTP (`pool.ntp.org`, `time.google.com`, `time.cloudflare.com`) once Wi-Fi connects, in Asia/Dhaka unless changed in the app. Before the first sync, the clock shows `--:--` and "Syncing time...".
+- **A message arrives.** It replaces the clock straight away. The screen shows the sender's name and when it was sent ("9:41 PM", "Tue 9:41 PM" or "8 Dec 9:41 PM"), the animated expression or text, and "tap to say seen". It stays until you tap. With more than one waiting, the hint reads "(1 of 3)", and each tap marks one seen and shows the next. After the last one, the clock comes back.
+- **Other display modes**, chosen in the app (Settings → Display): Animated panda face, Relationship day counter, Anniversary countdown, Sleeping mode, or Rotate through all. The day counter and the countdown need the relationship start date from Our space. Until it is set, they show the clock.
+- **Night mode** (off by default) replaces any of these with a dim sleeping face between the chosen hours. Messages still wake it.
+- The chosen mode is kept in flash, so it survives a restart or power cut even without Wi-Fi.
+
 ## Status light (top right)
+
+On the clock this is a set of signal bars: in the Panda's colour when everything is connected (more bars means stronger Wi-Fi), yellow when only Wi-Fi works, and grey with a red dot when offline. On other screens it is a dot:
+
 
 - **Red:** no Wi-Fi.
 - **Yellow:** Wi-Fi is connected, but MQTT or the server is not (for example, a wrong token gives HTTP 401).

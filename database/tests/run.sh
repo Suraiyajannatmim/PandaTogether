@@ -20,4 +20,15 @@ BEFORE=$(psql -h "$D" -p $PORT -U postgres -d panda -tAc "select count(*) from m
 $Q -f database/v6_upgrade.sql 2>/dev/null; $Q -f database/v6_upgrade.sql 2>/dev/null
 AFTER=$(psql -h "$D" -p $PORT -U postgres -d panda -tAc "select count(*) from messages")
 [ "$BEFORE" = "$AFTER" ] && echo "ok - v6 migration applied twice, $AFTER messages preserved" || { echo "FAIL - message count changed"; exit 1; }
+# v8: clock default switches stored "face" once; a later explicit "face" survives a re-run.
+$Q -c "update device_settings set settings='{\"idle\":\"face\",\"face\":\"shy\"}' where device_id='PANDA_01'"
+$Q -f database/v8_display.sql
+V8A=$(psql -h "$D" -p $PORT -U postgres -d panda -tAc "select string_agg(device_id||'='||(settings->>'idle')||'/'||coalesce(settings->>'face','-'), ',' order by device_id) from device_settings")
+$Q -c "update device_settings set settings=jsonb_set(settings,'{idle}','\"face\"') where device_id='PANDA_02'"
+$Q -f database/v8_display.sql
+V8B=$(psql -h "$D" -p $PORT -U postgres -d panda -tAc "select settings->>'idle' from device_settings where device_id='PANDA_02'")
+AFTER8=$(psql -h "$D" -p $PORT -U postgres -d panda -tAc "select count(*) from messages")
+[ "$V8A" = "PANDA_01=clock/shy,PANDA_02=clock/-" ] && [ "$V8B" = "face" ] && [ "$AFTER8" = "$AFTER" ] \
+  && echo "ok - v8 clock default applied once, other settings and $AFTER8 messages kept" \
+  || { echo "FAIL - v8 migration: $V8A / $V8B / $AFTER8"; exit 1; }
 psql -h "$D" -p $PORT -U postgres -d panda -tA -f database/tests/rls_test.sql 2>&1 | sed 's/^/   /'

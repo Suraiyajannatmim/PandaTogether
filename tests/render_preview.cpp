@@ -32,17 +32,18 @@ uint32_t g_fake_millis = 0;
 #define ORANGE 0xFC60
 #define MINT 0x87F0
 #include "hostable_extracted.h"
-struct { bool wifi = true, mqtt = true, apiOk = true; uint32_t lastApiOk = 0; } net;
+struct { bool wifi = true, mqtt = true, apiOk = true; uint32_t lastApiOk = 0; int rssi = -58; } net;
 #include "gesture_extracted.h"
 inline bool timeValid() { return true; }
 #include "render_extracted.h"
 
 static uint16_t fb[240 * 240];
+static bool showDot = true;
 static void frame(void (*draw)(uint32_t), uint32_t now) {
   g_fake_millis = now; net.lastApiOk = now;
   for (bandY = 0; bandY < 240; bandY += BAND_H) {
     band->fillScreen(BLACK); draw(now);
-    if (bandY == 0) fillCircle(226, 14, 5, GREEN);
+    if (bandY == 0 && showDot) fillCircle(226, 14, 5, GREEN);
     memcpy(&fb[bandY * 240], band->getBuffer(), 240 * BAND_H * 2);
   }
 }
@@ -68,14 +69,25 @@ int main(int argc, char** argv) {
   }
   // Idle screens
   const char* idles[] = {"face", "clock", "days", "anniversary", "sleep"};
-  for (const char* m : idles) { strcpy(ui.idle, m); frame(drawIdle, 50000); save(std::string("idle_") + m); }
+  for (const char* m : idles) { strcpy(ui.idle, m); showDot = strcmp(m, "clock") != 0; frame(drawIdle, 50000); save(std::string("idle_") + m); }
+  showDot = false; strcpy(ui.idle, "clock");
+  ui.clock24 = true; frame(drawIdle, 50000); save("idle_clock_24h"); ui.clock24 = false;
+  net.mqtt = false; frame(drawIdle, 50000); save("idle_clock_wifi_only"); net.mqtt = true;
+  net.wifi = false; frame(drawIdle, 50000); save("idle_clock_offline"); net.wifi = true;
+  ui.cheek = 0x7E5F; frame(drawIdle, 50000); save("idle_clock_blue"); ui.cheek = PANDA_CHEEK;
+  showDot = true;
   strcpy(ui.idle, "face"); strcpy(ui.face, "shy"); frame(drawIdle, 50000); save("idle_face_shy");
   strcpy(ui.face, "smile"); blinker.next = 0; frame(drawIdle, 60050); save("idle_blink");
   frame(drawBoot, 1000); save("boot");
   // Text message on screen
   inboxCount = 2; strcpy(inbox[0].id, "x"); strcpy(inbox[0].payload, "TEXT:Dinner at 8? I booked our favourite place :)");
+  inbox[0].at = (uint32_t)time(nullptr) - 600;
   sceneAt = 0; frame(drawMessage, 900); save("message_text");
   strcpy(inbox[0].payload, "HUG"); frame(drawMessage, 900); save("message_hug");
+  inboxCount = 1; inbox[0].at = (uint32_t)time(nullptr) - 3 * 86400; strcpy(inbox[0].payload, "LOVE"); frame(drawMessage, 900); save("message_love_older");
+  // Every expression as a received message, to check nothing collides with the header
+  inboxCount = 1; inbox[0].at = (uint32_t)time(nullptr) - 120;
+  for (uint8_t e = 0; e < X_COUNT; e++) { strcpy(inbox[0].payload, EXPRESSIONS[e].code); frame(drawMessage, 900); save(std::string("msg_") + EXPRESSIONS[e].code); }
   // Hold progress
   gestures.state = GestureEngine::PRESSED; gestures.pressAt = 0; frame(drawHold, 2500); save("hold_hug"); frame(drawHold, 7500); save("hold_wifi");
   // Sent

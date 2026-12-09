@@ -17,6 +17,8 @@ Supabase → SQL Editor → run [`database/v6_upgrade.sql`](../database/v6_upgra
 - It widens the message check to a superset (the 20 expressions), so V5 code keeps working.
 - Afterwards, run the three verification queries at the end of the file. The message count must equal the count from before.
 
+**v8 (clock as the default screen):** afterwards, run [`database/v8_display.sql`](../database/v8_display.sql). It switches each Panda that is still on the old default ("Animated panda face", or nothing stored) to the clock, once. It records that in `panda_migrations`, so running it again never undoes a later choice. It changes nothing else, and both Pandas pick the change up on their next poll. It is optional: without it, Pandas keep showing the face until you choose Clock in the app.
+
 It was tested locally on PostgreSQL 16 with Supabase-like roles: applied twice on top of `schema.sql` + `v5_queue.sql`, with message counts preserved and RLS checks passing. Run `npm run test:db` to reproduce.
 
 ## 2. Vercel environment variables

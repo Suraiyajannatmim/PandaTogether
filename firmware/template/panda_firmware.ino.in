@@ -55,7 +55,7 @@
 constexpr bool sameStr(const char* a, const char* b) { return *a == *b && (*a == 0 || sameStr(a + 1, b + 1)); }
 static_assert(sameStr(SECRETS_DEVICE_ID, DEVICE_ID), "secrets.h belongs to the other Panda. Use this sketch folder's own secrets.h.");
 
-#define FW_VERSION "6.0.0"
+#define FW_VERSION "6.1.0"
 #define FW_PROTO 6
 
 // ---------------------------------------------------------------------------
@@ -229,7 +229,7 @@ bool validPayload(const char* p) {
 // ===========================================================================
 // SHARED STATE between the network task (core 0) and the UI loop (core 1)
 // ===========================================================================
-struct InMsg { char id[37]; char payload[86]; bool delivered; };
+struct InMsg { char id[37]; char payload[86]; bool delivered; uint32_t at; };   // at: UTC epoch seconds, 0 = unknown
 struct OutMsg { char id[37]; char payload[86]; };
 const int MAX_INBOX = 5, MAX_OUT = 12, MAX_ACKS = 16;
 struct OutQueue { uint8_t count; OutMsg items[MAX_OUT]; };
@@ -238,7 +238,7 @@ struct AckQueue { uint8_t count; char ids[MAX_ACKS][37]; };
 struct Settings {
   uint16_t cheek;
   char face[8];      // smile|happy|shy|love|calm
-  char idle[12];     // face|clock|anniversary|days|sleep|rotate
+  char idle[12];     // clock (default)|face|days|anniversary|sleep|rotate
   bool clock24;
   char tz[48];
   char anim[8];      // lively|calm|still
@@ -248,6 +248,22 @@ struct Settings {
   char start[11], anniv[11];            // YYYY-MM-DD or ""
   char cfg[24];                         // server revision "settings.couple"
 };
+
+// BEGIN TIMEPARSE (host-tested: tests/time_test.cpp)
+// Parses Supabase timestamps such as "2026-12-09T15:41:02.123+00:00" or "...Z" to UTC epoch seconds.
+// Returns 0 when the text is not a timestamp. No timegm() on newlib, so the civil-day math is inline.
+uint32_t parseIsoUtc(const char* s) {
+  if (!s || strlen(s) < 19 || s[4] != '-' || s[7] != '-' || (s[10] != 'T' && s[10] != ' ') || s[13] != ':' || s[16] != ':') return 0;
+  long y = atol(s), mo = atol(s + 5), d = atol(s + 8), h = atol(s + 11), mi = atol(s + 14), se = atol(s + 17);
+  if (y < 2020 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60) return 0;
+  y -= mo <= 2; long era = y / 400, yoe = y - era * 400;
+  long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  long long t = (long long)(era * 146097 + doe - 719468) * 86400 + h * 3600 + mi * 60 + se;
+  const char* z = s + 19; while (*z == '.' || isdigit((unsigned char)*z)) z++;
+  if ((*z == '+' || *z == '-') && strlen(z) >= 6 && z[3] == ':') { long off = atol(z + 1) * 3600 + atol(z + 4) * 60; t -= (*z == '+') ? off : -off; }
+  return t > 0 ? (uint32_t)t : 0;
+}
+// END TIMEPARSE
 
 // END HOSTABLE
 
@@ -321,7 +337,7 @@ bool timeValid() { return time(nullptr) > 1700000000; }
 void defaultSettings(Settings& s) {
   memset(&s, 0, sizeof(s));
   s.cheek = PANDA_CHEEK;
-  strlcpy(s.face, "smile", sizeof(s.face)); strlcpy(s.idle, "face", sizeof(s.idle));
+  strlcpy(s.face, "smile", sizeof(s.face)); strlcpy(s.idle, "clock", sizeof(s.idle));
   strlcpy(s.tz, "<+06>-6", sizeof(s.tz)); strlcpy(s.anim, "lively", sizeof(s.anim));
   s.dotAlways = true; s.nightStart = 23 * 60; s.nightEnd = 7 * 60;
   strlcpy(s.g1, "LOVE", 10); strlcpy(s.g2, "MISS", 10); strlcpy(s.g3, "KISS", 10); strlcpy(s.gH, "HUG", 10);
@@ -333,7 +349,7 @@ void applyConfigJson(JsonVariantConst cfg, Settings& s) {
   if (st.is<JsonObjectConst>()) {
     s.cheek = hexTo565(st["cheek"] | "", PANDA_CHEEK);
     strlcpy(s.face, st["face"] | "smile", sizeof(s.face));
-    strlcpy(s.idle, st["idle"] | "face", sizeof(s.idle));
+    strlcpy(s.idle, st["idle"] | "clock", sizeof(s.idle));
     s.clock24 = st["clock24"] | false;
     strlcpy(s.tz, st["tz"] | "<+06>-6", sizeof(s.tz));
     strlcpy(s.anim, st["anim"] | "lively", sizeof(s.anim));
@@ -557,7 +573,8 @@ bool doPoll() {
     const char* id = m["id"] | ""; const char* p = m["payload"] | "";
     if (n >= MAX_INBOX || !isUuid(id) || !validPayload(p) || ackPending(id)) return;
     for (int i = 0; i < n; i++) if (strcmp(next[i].id, id) == 0) return;
-    strlcpy(next[n].id, id, 37); strlcpy(next[n].payload, p, 86); next[n].delivered = !m["delivered_at"].isNull(); n++;
+    strlcpy(next[n].id, id, 37); strlcpy(next[n].payload, p, 86); next[n].delivered = !m["delivered_at"].isNull();
+    next[n].at = parseIsoUtc(m["created_at"] | ""); n++;
   };
   if (!arr.isNull()) for (JsonVariantConst m : arr) take(m);
   else if (!res["message"].isNull()) take(res["message"]);   // V5-shaped response
@@ -822,6 +839,10 @@ void text(const char* s, int cx, int y, int size, uint16_t c) {
 }
 int textWidth(const char* s, int size) {
   band->setFont(fontFor(size)); band->setTextSize(1); int16_t bx, by; uint16_t w, h; band->getTextBounds(s, 0, 0, &bx, &by, &w, &h); return w;
+}
+// Text with its left edge (align < 0) or right edge (align > 0) at x; y is the baseline.
+void textAligned(const char* s, int x, int y, int size, uint16_t c, int align) {
+  int w = textWidth(s, size); text(s, align < 0 ? x + w / 2 : x - w / 2, y, size, c);
 }
 // Word-wraps into up to maxLines centred lines; returns lines used.
 int wrapText(const char* s, int cx, int yTop, int maxW, int size, int lineH, int maxLines, uint16_t c) {
@@ -1132,9 +1153,76 @@ void drawStatusDot() {
 }
 
 const char* idleMode(uint32_t now) {
-  if (strcmp(ui.idle, "rotate") != 0) return ui.idle;
-  static const char* seq[] = {"face", "clock", "days", "face", "anniversary"};
-  return seq[(now / 15000) % 5];
+  const char* m = ui.idle;
+  if (!strcmp(m, "rotate")) { static const char* seq[] = {"clock", "days", "clock", "face", "anniversary"}; m = seq[(now / 15000) % 5]; }
+  // Counters need the couple's dates; without them the clock is the sensible screen.
+  if (!strcmp(m, "days") && !ui.start[0]) return "clock";
+  if (!strcmp(m, "anniversary") && !ui.anniv[0] && !ui.start[0]) return "clock";
+  return m;
+}
+
+// ---------------------------------------------------------------------------
+// CLOCK — the default idle screen. Black, white digits, owner's accent colour.
+// ---------------------------------------------------------------------------
+const uint16_t GHOST = 0x18E3;          // unlit segments: a faint LCD-style trace
+const uint16_t SOFTWHITE = 0xC618;      // secondary text
+const uint8_t SEG7[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};   // bits a b c d e f g
+
+// One seven-segment digit with rounded segments. d < 0 draws a dash ("--:--" before NTP).
+void segDigit(int x, int y, int w, int h, int t, int d, uint16_t on) {
+  uint8_t m = (d >= 0 && d <= 9) ? SEG7[d] : 0x40;
+  const int g = 2, hh = h / 2, vlen = hh - t / 2 - 2 * g, hlen = w - t - 2 * g;
+  auto H = [&](int yy, uint8_t bit) { if (bandHits(yy, yy + t)) fillRoundRect(x + t / 2 + g, yy, hlen, t, t / 2, (m & bit) ? on : GHOST); };
+  auto V = [&](int xx, int yy, uint8_t bit) { if (bandHits(yy, yy + vlen)) fillRoundRect(xx, yy, t, vlen, t / 2, (m & bit) ? on : GHOST); };
+  H(y, 0x01); H(y + hh - t / 2, 0x40); H(y + h - t, 0x08);
+  V(x + w - t, y + t / 2 + g, 0x02); V(x + w - t, y + hh + g, 0x04);
+  V(x, y + hh + g, 0x10); V(x, y + t / 2 + g, 0x20);
+}
+
+// Signal bars: accent when everything is connected, yellow when only Wi-Fi works, grey + red dot offline.
+void drawSignal(int right, int bottom) {
+  if (!bandHits(bottom - 14, bottom + 1)) return;
+  uint8_t s = statusLevel();
+  if (s == 2 && !ui.dotAlways) return;
+  int rssi = net.rssi, lit = s == 0 ? 0 : rssi > -60 ? 4 : rssi > -70 ? 3 : rssi > -80 ? 2 : 1;
+  uint16_t c = s == 2 ? ui.cheek : YELLOW;
+  for (int i = 0; i < 4; i++) { int bh = 4 + i * 3; fillRoundRect(right - 23 + i * 6, bottom - bh, 4, bh, 1, i < lit ? c : DIMGREY); }
+  if (s == 0) fillCircle(right - 31, bottom - 3, 3, RED);
+}
+
+void drawClock(uint32_t now) {
+  struct tm tmv; bool have = minutesNow(&tmv) >= 0;
+  int h = have ? tmv.tm_hour : 0, mi = have ? tmv.tm_min : 0;
+  int dh = ui.clock24 ? h : (h % 12 ? h % 12 : 12);
+  int dig[4]; int nd = 0;
+  if (!have) { dig[0] = dig[1] = dig[2] = dig[3] = -1; nd = 4; }
+  else { if (ui.clock24 || dh >= 10) dig[nd++] = dh / 10; dig[nd++] = dh % 10; dig[nd++] = mi / 10; dig[nd++] = mi % 10; }
+  const int DW = 34, DH = 80, T = 8, GAP = 8, COLW = 10, TOP = 74;
+  int nh = nd - 2;
+  int ampmW = ui.clock24 ? 0 : 10 + textWidth("PM", 1);
+  int total = nh * DW + (nh - 1) * GAP + GAP + COLW + GAP + 2 * DW + GAP + ampmW;
+  int x = (240 - total) / 2;
+  if (bandHits(TOP, TOP + DH)) {
+    for (int i = 0; i < nh; i++) { segDigit(x, TOP, DW, DH, T, dig[i], WHITE); x += DW + GAP; }
+    uint16_t colon = have ? ui.cheek : DIMGREY;
+    fillCircle(x + COLW / 2, TOP + DH / 2 - 14, 5, colon); fillCircle(x + COLW / 2, TOP + DH / 2 + 14, 5, colon);
+    x += COLW + GAP;
+    segDigit(x, TOP, DW, DH, T, dig[nd - 2], WHITE); x += DW + GAP;
+    segDigit(x, TOP, DW, DH, T, dig[nd - 1], WHITE); x += DW + 10;
+    if (!ui.clock24) {
+      bool pm = have && h >= 12;
+      textAligned("AM", x, TOP + 14, 1, have && !pm ? WHITE : DIMGREY, -1);
+      textAligned("PM", x, TOP + 34, 1, pm ? ui.cheek : DIMGREY, -1);
+    }
+  }
+  if (have) {
+    char day[12], date[24];
+    strftime(day, sizeof(day), "%A", &tmv);
+    snprintf(date, sizeof(date), "%d ", tmv.tm_mday); strftime(date + strlen(date), sizeof(date) - strlen(date), "%B %Y", &tmv);
+    if (bandHits(34, 62)) text(day, 120, 56, 2, ui.cheek);
+    if (bandHits(172, 200)) text(date, 120, 194, 1, SOFTWHITE);
+  } else if (bandHits(172, 200)) text(net.wifi ? "Syncing time..." : "Waiting for Wi-Fi", 120, 194, 1, GREY);
+  drawSignal(232, 20);
 }
 
 void drawIdle(uint32_t now) {
@@ -1145,16 +1233,7 @@ void drawIdle(uint32_t now) {
     return;
   }
   const char* mode = idleMode(now);
-  struct tm tmv; bool haveTime = minutesNow(&tmv) >= 0;
-  if (strcmp(mode, "clock") == 0 && haveTime) {
-    char hm[8]; int h = tmv.tm_hour; if (!ui.clock24) { h %= 12; if (!h) h = 12; }
-    snprintf(hm, sizeof(hm), ui.clock24 ? "%02d:%02d" : "%d:%02d", h, tmv.tm_min);
-    text(hm, 120, 128, 3, WHITE);
-    char date[24]; strftime(date, sizeof(date), "%a, %d %b", &tmv); text(date, 120, 166, 1, ui.cheek);
-    fillRoundRect(84, 46, 22, 30, 11, WHITE); fillRoundRect(134, 46, 22, 30, 11, WHITE);
-    if (!ui.clock24) text(tmv.tm_hour < 12 ? "AM" : "PM", 120, 196, 1, GREY);
-    return;
-  }
+  if (strcmp(mode, "clock") == 0) { drawClock(now); return; }
   if (strcmp(mode, "days") == 0 && ui.start[0]) {
     long d = daysSince(ui.start);
     if (d != INT32_MIN && d >= 0) {
@@ -1188,24 +1267,47 @@ void drawIdle(uint32_t now) {
   drawFace(f, now);
 }
 
+// "9:41 PM" today, "Tue 9:41 PM" this week, "8 Dec 9:41 PM" before that (local time).
+void messageTime(uint32_t at, char* out, size_t n) {
+  out[0] = 0;
+  struct tm nowTm; if (!at || minutesNow(&nowTm) < 0) return;
+  time_t t = at; struct tm m; localtime_r(&t, &m);
+  char hm[12]; int h = ui.clock24 ? m.tm_hour : (m.tm_hour % 12 ? m.tm_hour % 12 : 12);
+  snprintf(hm, sizeof(hm), ui.clock24 ? "%02d:%02d" : "%d:%02d %s", h, m.tm_min, m.tm_hour < 12 ? "AM" : "PM");
+  struct tm a = m, b = nowTm; a.tm_hour = b.tm_hour = 12; a.tm_min = b.tm_min = a.tm_sec = b.tm_sec = 0;
+  long ago = lround(difftime(mktime(&b), mktime(&a)) / 86400.0);
+  if (ago <= 0) strlcpy(out, hm, n);
+  else if (ago < 7) { char d[4]; strftime(d, sizeof(d), "%a", &m); snprintf(out, n, "%s %s", d, hm); }
+  else { char d[8]; strftime(d, sizeof(d), "%b", &m); snprintf(out, n, "%d %s %s", m.tm_mday, d, hm); }
+}
+
 void drawMessage(uint32_t now) {
   const InMsg& m = inbox[0];
   uint8_t e = exprFromPayload(m.payload);
   uint32_t t = now - sceneAt;
-  if (inboxCount > 1 && bandHits(0, 24)) { char c[16]; snprintf(c, sizeof(c), "1/%u", (unsigned)inboxCount); text(c, 22, 16, 1, ui.cheek); }
   if (e < X_COUNT) {
-    Face f; drawExpression(e, t, f);
-    if (bandHits(170, 240)) text(EXPRESSIONS[e].caption, 120, 208, 2, WHITE);
+    // The expression art is drawn 8 px lower than standalone, leaving the top row for the header.
+    Face f; int band0 = bandY; bandY -= 8; drawExpression(e, t, f); bandY = band0;
+    if (bandHits(170, 240)) text(EXPRESSIONS[e].caption, 120, 210, 2, WHITE);
   } else {
     Face f; f.open = blinker.lid(now, true, 2500, 5000); f.mouth = M_SMILE;
-    f.dy = -28; if (bandHits(0, 120)) drawFace(f, t);
+    f.dy = -18; if (bandHits(26, 130)) drawFace(f, t);
     if (bandHits(110, 240)) {
       const char* body = m.payload + 5;
-      int lines = (strlen(body) <= 34) ? wrapText(body, 120, 150, 220, 2, 26, 3, WHITE) : 0;
-      if (!lines) wrapText(body, 120, 136, 224, 1, 20, 5, WHITE);
+      int lines = (strlen(body) <= 34) ? wrapText(body, 120, 152, 220, 2, 25, 3, WHITE) : 0;
+      if (!lines) wrapText(body, 120, 144, 224, 1, 19, 5, WHITE);
     }
   }
-  if (bandHits(222, 240) && (t / 1500) % 2 == 0) text("tap to say seen", 120, 234, 1, DIMGREY);
+  if (bandHits(0, 26)) {                     // header: who sent it and when
+    fillRect(0, 0, 240, 26, BLACK);
+    char when[24]; messageTime(m.at, when, sizeof(when));
+    textAligned(PANDA_PARTNER, 12, 19, 1, ui.cheek, -1);
+    if (when[0]) textAligned(when, 214, 19, 1, GREY, 1);
+  }
+  if (bandHits(222, 240) && (t / 1500) % 2 == 0) {
+    char hint[32]; if (inboxCount > 1) snprintf(hint, sizeof(hint), "tap to say seen  (1 of %u)", (unsigned)inboxCount); else strlcpy(hint, "tap to say seen", sizeof(hint));
+    text(hint, 120, 234, 1, DIMGREY);
+  }
 }
 
 void drawSent(uint32_t now) {
@@ -1281,7 +1383,7 @@ void renderFrame(uint32_t now) {
       else if (now < noticeUntil) text(notice, 120, 222, 1, YELLOW);
       else if (legacyPayload[0]) text(legacyPayload, 120, 222, 1, WHITE);
     }
-    if (scene != SC_PORTAL) drawStatusDot();
+    if (scene != SC_PORTAL && !(scene == SC_IDLE && !isNight() && !strcmp(idleMode(now), "clock"))) drawStatusDot();
     tft.startWrite();
     tft.setAddrWindow(0, bandY, 240, BAND_H);
     tft.writePixels(band->getBuffer(), 240 * BAND_H, true, false);

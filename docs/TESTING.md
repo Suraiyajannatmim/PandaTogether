@@ -10,6 +10,9 @@ Results are grouped by how they were obtained. Nothing in group C has been teste
 | VAPID ES256 JWT signature verifies | same | **Pass** |
 | Payload validation, settings sanitising, date math (leap years, Dhaka midnight) | `node tests/logic.test.mjs` | **Pass**, 8/8 |
 | Gesture engine: taps, holds, 10 s Wi-Fi hold, bounce, lockout, acknowledge mode | `npm run test:gestures` | **Pass**, 20/20. Two tests initially caught a real bug: a quick double tap could acknowledge two messages. It was fixed. |
+| v8: message timestamp parser (UTC, offsets, leap day, bad input) | `npm run test:gestures` | **Pass**, 10/10 |
+| v8: clock default migration (applied twice, later "face" choice kept, other settings and messages kept) | `npm run test:db` | **Pass** |
+| v8: clock, signal states, 24-hour, blue accent and all 20 expressions as received messages | `npm run preview:lcd` | **Pass**, checked visually: no overlap with the new header |
 | Consistency: database, app and both sketches accept the same 20 types; unique IDs, topics, users, hotspots and MQTT client IDs; no secrets tracked; no version on the startup screen | `npm run check` | **Pass**, 15/15 |
 | DB migration applied twice on PostgreSQL 16 with Supabase-like roles; message count preserved | `npm run test:db` | **Pass** |
 | RLS: anon and a stranger account see nothing; neither user can forge read receipts, schedule as the partner, edit the other's profile or read private notes; push subscriptions are server-only | same | **Pass** |
