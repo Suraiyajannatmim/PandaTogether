@@ -1,5 +1,45 @@
 # Changelog
 
+## iOS 1.1 (build 2): 2026-12-10
+
+Bug-fix release of the native iPhone app. The backend, database, web app and Panda firmware are unchanged.
+
+### Sign-in
+- Removed the Face ID / Touch ID / passcode app lock completely: the lock screen, its setting, the LocalAuthentication code and the Face ID permission. The lock was on by default and re-locked after 10 seconds away, so it kept asking.
+- Email and password only. A signed-in user now opens straight to the dashboard from an on-disk cache, while fresh data loads behind it.
+- The session is no longer lost when the widget or Siri refreshes the login at the same moment as the app (refresh-token race). A rejected request (401) refreshes the token once and retries.
+- Opening the app offline no longer shows "This account isn't linked to a Panda". It shows the cached dashboard, or a "Can't reach PandaTogether" screen with Try again.
+- Sign-in form: Next / Go keys, email trimmed and lowercased, interactive keyboard dismissal, clear progress state.
+
+### Messages and sync
+- Reloads requested while one was running were dropped, so changes could be missed. Now they always run once more.
+- Real-time changes are applied directly from the row Supabase sends. Before, every Panda heartbeat (about every 60 s per Panda) triggered a full reload of about 8 requests.
+- After every reconnect, the app reloads once to catch up on changes missed while offline. A dead connection is now detected within about a minute (missed heartbeats), not left hanging.
+- When the iPhone gets its connection back, the app reconnects at once, reloads, and resends messages that failed for lack of a connection. Resending is safe: the server ignores repeated message IDs.
+- A sent message no longer disappears for a moment before it shows up. It stays as "Sent" until the stored copy arrives.
+- An accidental double tap within one second sends only once (quick-send chips and every send path).
+- Marking messages seen updates the screen immediately, and reverts if the server refuses.
+- Messages and unread lists are sorted by real time, not text. Timestamps from Realtime and the Pandas parse correctly in every format.
+- The chat scrolls to new messages even past 200 messages (it used to watch the count, which stops changing at the 200 limit).
+- An offline banner appears in Home and Messages.
+
+### Pandas
+- Online/offline status: stale status data (from the dropped reloads) made a live Panda look offline. It now stays current through real time, a 15-second clock and a 2-minute safety reload. The widget works it out from the last heartbeat when it draws, and flips a Panda to offline on time.
+- Home shows each Panda's real resting screen: clock, day counter, anniversary countdown, sleeping or face. The Display screen has a live preview and the "Rotate through all" option.
+- Panda settings can no longer be saved as defaults over real settings that hadn't loaded yet. After saving, the app uses the settings exactly as the server stored them.
+- Expressions are no longer greyed out before a Panda's status has loaded (firmware 6.1 = protocol 6; the server still checks).
+- All 20 expression codes, labels and protocol levels verified identical in the app, Siri/widgets, the LCD previews, the web app and the firmware.
+
+### Performance
+- Startup no longer waits for the network. Repeated reloads at launch removed.
+- Settings, favorites and dates load in parallel. Our space loads its four lists in parallel and skips reloading within a minute when switching tabs.
+- Photo links in Our space are renewed before they expire (pictures went blank after an hour).
+- Date reminders are rebuilt only when a date, a name or the day changes, not on every reload. The notification permission is asked for only once.
+- Theme changes apply instantly.
+
+### Project
+- Version 1.1 (build 2). The bundle ID `com.suriyamim.pandatogether` is now the default in `PandaTogether.xcconfig`, so updates install over the existing app. `Secrets.xcconfig` is untouched and not included.
+
 ## 8.0.0 (clock display): 2026-12-10
 
 ### Pandas (firmware 6.1.0, protocol 6, unchanged on the wire)

@@ -174,18 +174,18 @@ PROJ_LIST = config_list("project", [config("project", "Debug", proj_debug, XCCON
 APP_SETTINGS = {
     "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon", "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
     "CODE_SIGN_ENTITLEMENTS": "PandaTogether/PandaTogether.entitlements", "CODE_SIGN_STYLE": "Automatic",
-    "CURRENT_PROJECT_VERSION": "1", "DEVELOPMENT_TEAM": "$(PT_TEAM_ID)", "ENABLE_PREVIEWS": "YES",
+    "CURRENT_PROJECT_VERSION": "2", "DEVELOPMENT_TEAM": "$(PT_TEAM_ID)", "ENABLE_PREVIEWS": "YES",
     "GENERATE_INFOPLIST_FILE": "NO", "INFOPLIST_FILE": "PandaTogether/Info.plist",
-    "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks"], "MARKETING_VERSION": "1.0",
+    "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks"], "MARKETING_VERSION": "1.1",
     "PRODUCT_BUNDLE_IDENTIFIER": "$(PT_BUNDLE_ID)", "PRODUCT_NAME": "$(TARGET_NAME)", "SWIFT_EMIT_LOC_STRINGS": "YES",
     "TARGETED_DEVICE_FAMILY": "1", "SUPPORTS_MACCATALYST": "NO",
 }
 WIDGET_SETTINGS = {
     "CODE_SIGN_ENTITLEMENTS": "PandaWidgets/PandaWidgets.entitlements", "CODE_SIGN_STYLE": "Automatic",
-    "CURRENT_PROJECT_VERSION": "1", "DEVELOPMENT_TEAM": "$(PT_TEAM_ID)", "GENERATE_INFOPLIST_FILE": "NO",
+    "CURRENT_PROJECT_VERSION": "2", "DEVELOPMENT_TEAM": "$(PT_TEAM_ID)", "GENERATE_INFOPLIST_FILE": "NO",
     "INFOPLIST_FILE": "PandaWidgets/Info.plist",
     "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"],
-    "MARKETING_VERSION": "1.0", "PRODUCT_BUNDLE_IDENTIFIER": "$(PT_BUNDLE_ID).widgets", "PRODUCT_NAME": "$(TARGET_NAME)",
+    "MARKETING_VERSION": "1.1", "PRODUCT_BUNDLE_IDENTIFIER": "$(PT_BUNDLE_ID).widgets", "PRODUCT_NAME": "$(TARGET_NAME)",
     "SKIP_INSTALL": "YES", "SWIFT_EMIT_LOC_STRINGS": "YES", "TARGETED_DEVICE_FAMILY": "1",
 }
 APP_LIST = config_list("app", [config("app", "Debug", APP_SETTINGS), config("app", "Release", APP_SETTINGS)],

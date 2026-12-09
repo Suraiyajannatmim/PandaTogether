@@ -5,14 +5,12 @@ import UserNotifications
 struct PandaTogetherApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = AppStore.shared
-    @StateObject private var lock = AppLock()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
-                .environmentObject(lock)
                 .task { await store.bootstrap(); store.becameActive() }
                 .onOpenURL { url in
                     // pandatogether://messages, ://space, ://expressions, ://settings (from widgets)
@@ -28,11 +26,9 @@ struct PandaTogetherApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                lock.willEnterForeground()
                 store.becameActive()
                 LocalNotifier.scheduleSigningReminder()
             case .background:
-                lock.didEnterBackground()
                 store.stopLive()
                 LocalNotifier.scheduleBackgroundRefresh()
             default:
@@ -46,6 +42,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        LegacyCleanup.run()
         LocalNotifier.registerBackgroundRefresh()
         return true
     }

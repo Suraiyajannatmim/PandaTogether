@@ -9,14 +9,32 @@ final class SpaceModel: ObservableObject {
     @Published var memories: [Memory] = []
     @Published var notes: [Note] = []
     @Published var photoURLs: [String: URL] = [:]
+    @Published var loadedOnce = false
+    private var lastLoad = Date.distantPast
+    private var urlsSignedAt = Date.distantPast
 
-    func load() async {
-        specials = (try? await Supabase.select("special_dates", [("select", "*"), ("order", "date.asc")])) ?? specials
-        countdowns = (try? await Supabase.select("countdowns", [("select", "*"), ("order", "target.asc")])) ?? countdowns
-        memories = (try? await Supabase.select("memories", [("select", "*"), ("order", "happened_on.desc.nullslast")])) ?? memories
-        notes = (try? await Supabase.select("notes", [("select", "*"), ("order", "updated_at.desc")])) ?? notes
-        let paths = memories.compactMap(\.photoPath).filter { photoURLs[$0] == nil }
-        if let urls = try? await Supabase.signedURLs(paths) { photoURLs.merge(urls) { _, new in new } }
+    /// Loads the four lists in parallel. When switching tabs it skips the reload if the data is
+    /// under a minute old; pull-to-refresh and saves always reload.
+    func load(force: Bool = true) async {
+        if !force && Date().timeIntervalSince(lastLoad) < 60 { return }
+        lastLoad = Date()
+        async let sp: [SpecialDate]? = try? Supabase.select("special_dates", [("select", "*"), ("order", "date.asc")])
+        async let cd: [Countdown]? = try? Supabase.select("countdowns", [("select", "*"), ("order", "target.asc")])
+        async let me: [Memory]? = try? Supabase.select("memories", [("select", "*"), ("order", "happened_on.desc.nullslast")])
+        async let no: [Note]? = try? Supabase.select("notes", [("select", "*"), ("order", "updated_at.desc")])
+        let (a, b, c, d) = await (sp, cd, me, no)
+        if let a, a != specials { specials = a }
+        if let b, b != countdowns { countdowns = b }
+        if let c, c != memories { memories = c }
+        if let d, d != notes { notes = d }
+        loadedOnce = true
+        // Photo links are signed for an hour; renew them all after 50 minutes so pictures never go blank.
+        let renewAll = Date().timeIntervalSince(urlsSignedAt) > 50 * 60
+        let paths = memories.compactMap(\.photoPath).filter { renewAll || photoURLs[$0] == nil }
+        guard !paths.isEmpty else { return }
+        if let urls = try? await Supabase.signedURLs(paths) {
+            if renewAll { photoURLs = urls; urlsSignedAt = Date() } else { photoURLs.merge(urls) { _, new in new } }
+        }
     }
 }
 
@@ -163,7 +181,7 @@ struct SpaceView: View {
         }
         .background(Theme.milk.ignoresSafeArea())
         .navigationTitle("Our space")
-        .task { await model.load() }
+        .task { await model.load(force: false) }
         .refreshable { await model.load(); await store.refresh() }
         .sheet(item: $sheet) { s in
             switch s {

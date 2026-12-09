@@ -5,8 +5,17 @@ import Foundation
 enum PandaAPI {
     @discardableResult
     static func call(_ path: String, method: String = "POST", body: [String: Any]? = nil) async throws -> [String: Any] {
+        do {
+            return try await attempt(path, method: method, body: body, forceRefresh: false)
+        } catch let error as PandaError where error.status == 401 {
+            // The access token was rejected (for example the phone clock is off): refresh once and retry.
+            return try await attempt(path, method: method, body: body, forceRefresh: true)
+        }
+    }
+
+    private static func attempt(_ path: String, method: String, body: [String: Any]?, forceRefresh: Bool) async throws -> [String: Any] {
         guard AppConfig.isConfigured, let base = AppConfig.apiBase else { throw PandaError.notConfigured }
-        let token = try await AuthManager.shared.validToken()
+        let token = try await AuthManager.shared.validToken(forceRefresh: forceRefresh)
         var r = URLRequest(url: base.appendingPathComponent(path))
         r.httpMethod = method
         r.timeoutInterval = 25
@@ -36,9 +45,14 @@ enum PandaAPI {
         try await call("api/messages", method: "PATCH", body: ["action": "read", "ids": ids])
     }
 
-    static func saveSettings(deviceId: String, settings: PandaSettings) async throws -> Bool {
+    /// Returns whether the Panda was woken over MQTT, and the settings exactly as the server stored them.
+    static func saveSettings(deviceId: String, settings: PandaSettings) async throws -> (woke: Bool, saved: PandaSettings?) {
         let res = try await call("api/settings", body: ["device_id": deviceId, "settings": settings.json])
-        return (res["woke"] as? Bool) ?? false
+        var saved: PandaSettings?
+        if let stored = res["settings"], let data = try? JSONSerialization.data(withJSONObject: stored) {
+            saved = try? JSONDecoder().decode(PandaSettings.self, from: data)
+        }
+        return ((res["woke"] as? Bool) ?? false, saved)
     }
 
     static func diagnostics() async throws -> [String: Any] {

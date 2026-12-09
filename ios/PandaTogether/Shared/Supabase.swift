@@ -70,12 +70,14 @@ actor AuthManager {
     }
 
     /// A valid access token, refreshing it when it expires within 90 seconds.
-    /// The widget and app share the session, so the Keychain is re-read first:
-    /// the other process may already have rotated the refresh token.
-    func validToken() async throws -> String {
+    /// The widget, Siri and the app share one session, so the Keychain is re-read first:
+    /// another process may already have rotated the refresh token. A refresh that fails
+    /// only signs the user out when Supabase says the session is really gone, never because
+    /// of a network problem or a race with the widget.
+    func validToken(forceRefresh: Bool = false) async throws -> String {
         if let fresh = readKeychain() { session = fresh; loaded = true }
         guard let s = session else { throw PandaError.signedOut }
-        if s.expiresAt.timeIntervalSinceNow > 90 { return s.accessToken }
+        if !forceRefresh && s.expiresAt.timeIntervalSinceNow > 90 { return s.accessToken }
         if let task = refreshing { return try await task.value.accessToken }
         let task = Task { try await Supabase.refresh(refreshToken: s.refreshToken) }
         refreshing = task
@@ -85,8 +87,14 @@ actor AuthManager {
             store(renewed)
             return renewed.accessToken
         } catch let error as PandaError {
-            if error.status == 400 || error.status == 401 { store(nil) }
-            throw error
+            guard error.status == 400 || error.status == 401 else { throw error }
+            // Someone else (widget or Siri) may have refreshed first and stored a newer session.
+            if let other = readKeychain(), other.refreshToken != s.refreshToken {
+                session = other
+                if other.expiresAt.timeIntervalSinceNow > 30 { return other.accessToken }
+            }
+            store(nil)
+            throw PandaError.signedOut
         }
     }
 }
@@ -190,37 +198,47 @@ enum Supabase {
         return d
     }()
 
-    static func select<T: Decodable>(_ table: String, _ query: [(String, String)] = []) async throws -> [T] {
+    /// Runs an authenticated request; if the token is rejected (401), refreshes once and retries.
+    private static func authed(_ make: (String) throws -> URLRequest) async throws -> Data {
         let token = try await AuthManager.shared.validToken()
+        do {
+            return try await send(try make(token))
+        } catch let error as PandaError where error.status == 401 {
+            let renewed = try await AuthManager.shared.validToken(forceRefresh: true)
+            return try await send(try make(renewed))
+        }
+    }
+
+    static func select<T: Decodable>(_ table: String, _ query: [(String, String)] = []) async throws -> [T] {
         let url = try endpoint("rest/v1/\(table)", query: query.isEmpty ? [("select", "*")] : query)
-        let data = try await send(request(url, method: "GET", token: token))
+        let data = try await authed { request(url, method: "GET", token: $0) }
         return try decoder.decode([T].self, from: data)
     }
 
     static func insert(_ table: String, _ row: [String: Any]) async throws {
-        let token = try await AuthManager.shared.validToken()
         let body = try JSONSerialization.data(withJSONObject: row)
-        _ = try await send(request(try endpoint("rest/v1/\(table)"), method: "POST", token: token, body: body, prefer: "return=minimal"))
+        let url = try endpoint("rest/v1/\(table)")
+        _ = try await authed { request(url, method: "POST", token: $0, body: body, prefer: "return=minimal") }
     }
 
     static func update(_ table: String, where filters: [(String, String)], _ patch: [String: Any]) async throws {
-        let token = try await AuthManager.shared.validToken()
         let body = try JSONSerialization.data(withJSONObject: patch)
-        _ = try await send(request(try endpoint("rest/v1/\(table)", query: filters), method: "PATCH", token: token, body: body, prefer: "return=minimal"))
+        let url = try endpoint("rest/v1/\(table)", query: filters)
+        _ = try await authed { request(url, method: "PATCH", token: $0, body: body, prefer: "return=minimal") }
     }
 
     static func delete(_ table: String, where filters: [(String, String)]) async throws {
-        let token = try await AuthManager.shared.validToken()
-        _ = try await send(request(try endpoint("rest/v1/\(table)", query: filters), method: "DELETE", token: token, prefer: "return=minimal"))
+        let url = try endpoint("rest/v1/\(table)", query: filters)
+        _ = try await authed { request(url, method: "DELETE", token: $0, prefer: "return=minimal") }
     }
 
     // MARK: Storage (private bucket, signed URLs)
 
     static func signedURLs(_ paths: [String], expiresIn: Int = 3600) async throws -> [String: URL] {
         guard !paths.isEmpty, let base = AppConfig.supabaseURL else { return [:] }
-        let token = try await AuthManager.shared.validToken()
         let body = try JSONSerialization.data(withJSONObject: ["expiresIn": expiresIn, "paths": paths])
-        let data = try await send(request(try endpoint("storage/v1/object/sign/\(photoBucket)"), method: "POST", token: token, body: body))
+        let url = try endpoint("storage/v1/object/sign/\(photoBucket)")
+        let data = try await authed { request(url, method: "POST", token: $0, body: body) }
         let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
         var out: [String: URL] = [:]
         for row in rows {
@@ -231,8 +249,8 @@ enum Supabase {
     }
 
     static func upload(path: String, data: Data, contentType: String = "image/jpeg") async throws {
-        let token = try await AuthManager.shared.validToken()
-        _ = try await send(request(try endpoint("storage/v1/object/\(photoBucket)/\(path)"), method: "POST", token: token, body: data, contentType: contentType))
+        let url = try endpoint("storage/v1/object/\(photoBucket)/\(path)")
+        _ = try await authed { request(url, method: "POST", token: $0, body: data, contentType: contentType) }
     }
 
     static func removePhoto(_ path: String) async {

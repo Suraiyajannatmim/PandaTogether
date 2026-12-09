@@ -10,7 +10,7 @@ struct MessagesView: View {
     @FocusState private var typing: Bool
 
     private var rows: [Message] {
-        let all = store.messages.sorted { $0.createdAt < $1.createdAt }
+        let all = store.messages.sorted { $0.created < $1.created }
         return favoritesOnly ? all.filter { store.favorites.contains($0.id) } : all
     }
     private var pending: [OutboxItem] { store.outbox.filter { o in !store.messages.contains { $0.id == o.id } } }
@@ -26,6 +26,12 @@ struct MessagesView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 8) {
+                    if store.offline {
+                        Label("You’re offline. Showing saved messages; new ones send when you reconnect.", systemImage: "wifi.slash")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.warn)
+                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.warn.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                    }
                     if !store.online(theirs) && waiting > 0 {
                         Label("\(waiting == 1 ? "One message is" : "\(waiting) messages are") saved and will appear when \(partner)’s Panda reconnects.",
                               systemImage: "clock")
@@ -53,10 +59,15 @@ struct MessagesView: View {
                 .padding(.horizontal, 14).padding(.top, 8)
             }
             .background(Theme.milk.ignoresSafeArea())
+            .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
-            .onChange(of: store.messages.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            // The newest id, not the count: the list is capped at 200, so the count stops changing.
+            .onChange(of: rows.last?.id) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             .onChange(of: store.outbox.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: typing) { _, focused in
+                if focused { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            }
             .refreshable { await store.refresh() }
             .safeAreaInset(edge: .bottom) { composer(partner: partner) }
         }
@@ -210,8 +221,11 @@ struct PendingBubble: View {
                 Text(Expressions.label(item.payload)).font(.body.weight(.semibold))
                 if item.state == "sending" {
                     Label("Sending…", systemImage: "clock").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink2)
+                } else if item.state == "sent" {
+                    Label("Sent", systemImage: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink2)
                 } else {
                     Text("Not sent\(item.error.map { ": \($0)" } ?? "")").font(.caption.weight(.semibold)).foregroundStyle(.red)
+                        .multilineTextAlignment(.trailing)
                     HStack {
                         Button("Retry") { store.retry(item.id) }
                         Button("Discard", role: .destructive) { store.discard(item.id) }
@@ -221,6 +235,7 @@ struct PendingBubble: View {
             }
             .padding(12)
             .background(item.state == "failed" ? Color.red.opacity(0.08) : Theme.wash(store.color), in: RoundedRectangle(cornerRadius: 18))
+            .opacity(item.state == "sending" ? 0.75 : 1)
         }
     }
 }
@@ -248,7 +263,7 @@ struct ExpressionTray: View {
                     }
                 }
                 .padding()
-                if partnerProto < 6 {
+                if partnerProto < 6 {  // only if a Panda ever reports an older firmware again
                     Text("Greyed-out expressions appear after your partner’s Panda gets the v6 firmware.")
                         .font(.footnote).foregroundStyle(Theme.ink2).padding(.horizontal)
                 }
