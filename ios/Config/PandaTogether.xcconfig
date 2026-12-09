@@ -2,9 +2,10 @@
 // Your own values go in Config/Secrets.xcconfig (git-ignored), which overrides these.
 // Note: in .xcconfig files "//" starts a comment, so URLs are written https:/$()/host
 
-// Apple: your Personal Team ID (Xcode > Settings > Accounts) and a globally unique bundle ID.
+// Apple: your Personal Team ID (Xcode > Settings > Accounts). The bundle ID below is the one already installed
+// on your iPhone; keeping it lets each new build replace the app without losing data or sign-in.
 PT_TEAM_ID =
-PT_BUNDLE_ID = com.example.pandatogether
+PT_BUNDLE_ID = com.suriyamim.pandatogether
 PT_APP_GROUP = group.$(PT_BUNDLE_ID)
 
 // Supabase project (public values only: URL and publishable/anon key).

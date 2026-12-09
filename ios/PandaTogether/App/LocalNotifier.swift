@@ -21,8 +21,13 @@ enum LocalNotifier {
         set { UserDefaults.standard.set(newValue, forKey: "pt.notify.dates") }
     }
 
+    /// Asks once; does nothing if the user already answered.
     static func requestAuthorizationIfNeeded() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
+            center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        }
     }
 
     // MARK: Messages & receipts
@@ -62,7 +67,14 @@ enum LocalNotifier {
 
     // MARK: Date reminders (scheduled locally, fire even when the app is closed)
 
-    static func scheduleDateReminders(couple: Couple?, pinkName: String, blueName: String) {
+    /// Rebuilds the date reminders only when something they depend on changed (not on every reload).
+    static func scheduleDateReminders(couple: Couple?, pinkName: String, blueName: String, force: Bool = false) {
+        let today = DateMath.today(in: couple?.tz ?? "Asia/Dhaka")
+        let signature = [couple?.relationshipStart, couple?.anniversary, couple?.pinkBirthday, couple?.blueBirthday, couple?.tz,
+                         pinkName, blueName, today, enabledForDates ? "on" : "off"].map { $0 ?? "-" }.joined(separator: "|")
+        let key = "pt.dateReminders.signature"
+        if !force && UserDefaults.standard.string(forKey: key) == signature { return }
+        UserDefaults.standard.set(signature, forKey: key)
         let center = UNUserNotificationCenter.current()
         center.getPendingNotificationRequests { pending in
             let old = pending.map(\.identifier).filter { $0.hasPrefix("date:") }

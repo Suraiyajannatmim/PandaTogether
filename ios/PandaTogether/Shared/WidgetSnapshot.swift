@@ -9,6 +9,7 @@ struct WidgetSnapshot: Codable, Equatable {
     var myOnline: Bool
     var partnerOnline: Bool
     var partnerLastSeen: String?
+    var myLastSeen: String? = nil
     var unread: Int
     var oldestUnread: String?          // payload the Panda is showing
     var partnerScreen: String          // what the partner's Panda shows ("idle" or a code)
@@ -28,8 +29,25 @@ struct WidgetSnapshot: Codable, Equatable {
         if let data = try? JSONEncoder().encode(self) { AppConfig.sharedDefaults.set(data, forKey: Self.key) }
     }
 
+    static func clear() { AppConfig.sharedDefaults.removeObject(forKey: key) }
+
+    /// Online is worked out at display time from the last heartbeat, so a widget never keeps
+    /// saying "online" for a Panda that has since gone quiet. Older snapshots fall back to the flag.
+    func partnerIsOnline(at date: Date) -> Bool {
+        partnerLastSeen == nil ? partnerOnline : PandaDevice.isFresh(partnerLastSeen, now: date)
+    }
+    func myIsOnline(at date: Date) -> Bool {
+        myLastSeen == nil ? myOnline : PandaDevice.isFresh(myLastSeen, now: date)
+    }
+
+    /// When a currently-online Panda would turn offline if no new heartbeat arrives.
+    var nextOfflineFlip: Date? {
+        [partnerLastSeen, myLastSeen].compactMap { PDate.parse($0)?.addingTimeInterval(PandaDevice.onlineWindow + 1) }
+            .filter { $0 > Date() }.min()
+    }
+
     static let placeholder = WidgetSnapshot(myName: "Mim", partnerName: "Ashraful", myColor: "pink", partnerColor: "blue",
-                                            myOnline: true, partnerOnline: true, partnerLastSeen: nil, unread: 1,
+                                            myOnline: true, partnerOnline: true, partnerLastSeen: nil, myLastSeen: nil, unread: 1,
                                             oldestUnread: "LOVE", partnerScreen: "idle", relationshipStart: "2018-04-19",
                                             anniversaryBase: "2018-04-19", timezone: "Asia/Dhaka", updatedAt: Date())
 
@@ -67,7 +85,7 @@ enum SnapshotLoader {
             myName: me.displayName ?? PandaDevice.find(mine).owner,
             partnerName: partner?.displayName ?? PandaDevice.find(theirs).owner,
             myColor: PandaDevice.find(mine).color, partnerColor: PandaDevice.find(theirs).color,
-            myOnline: PandaDevice.isFresh(mySeen), partnerOnline: PandaDevice.isFresh(theirSeen), partnerLastSeen: theirSeen,
+            myOnline: PandaDevice.isFresh(mySeen), partnerOnline: PandaDevice.isFresh(theirSeen), partnerLastSeen: theirSeen, myLastSeen: mySeen,
             unread: incoming.count, oldestUnread: incoming.first?.payload,
             partnerScreen: outgoing.first.map { Expressions.isText($0.payload) ? "TEXT" : $0.payload } ?? "idle",
             relationshipStart: couple?.relationshipStart, anniversaryBase: couple?.anniversaryBase,

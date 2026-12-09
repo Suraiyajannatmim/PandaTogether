@@ -20,7 +20,6 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key><true/>
 	<key>ITSAppUsesNonExemptEncryption</key><false/>
-	<key>NSFaceIDUsageDescription</key><string>Face ID keeps your PandaTogether messages private.</string>
 	<key>UIBackgroundModes</key><array><string>fetch</string></array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.pandatogether.refresh</string></array>
 	<key>UIApplicationSceneManifest</key>

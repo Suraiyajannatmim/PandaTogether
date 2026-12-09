@@ -23,6 +23,114 @@ struct LcdFace: View {
     }
 }
 
+/// What a Panda shows when no message is waiting (its display mode and the data it needs).
+struct IdleInfo: Equatable {
+    var mode = "clock"              // clock | face | days | anniversary | sleep | rotate
+    var clock24 = false
+    var tz = "Asia/Dhaka"
+    var start: String?
+    var anniversary: String?
+}
+
+/// SwiftUI twin of the firmware 6.1 idle screens: clock, day counter, anniversary countdown.
+/// Faces (animated face, sleeping) reuse LcdFace.
+struct LcdIdle: View {
+    let info: IdleInfo
+    var color: String = "pink"
+    var animated: Bool = true
+
+    var body: some View {
+        let mode = effectiveMode
+        Group {
+            switch mode {
+            case "clock":
+                TimelineView(.everyMinute) { context in clock(context.date) }
+            case "days", "anniversary":
+                TimelineView(.everyMinute) { context in counter(mode, now: context.date) }
+            case "sleep":
+                LcdFace(code: "sleep", color: color, animated: animated)
+            default:
+                LcdFace(code: "idle", color: color, animated: animated)
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+
+    /// Same fallbacks as the firmware: rotate starts on the clock; counters need a start date.
+    private var effectiveMode: String {
+        switch info.mode {
+        case "rotate": return "clock"
+        case "days": return info.start == nil ? "clock" : "days"
+        case "anniversary": return (info.anniversary ?? info.start) == nil ? "clock" : "anniversary"
+        default: return info.mode
+        }
+    }
+
+    private var zone: TimeZone { TimeZone(identifier: info.tz) ?? TimeZone(identifier: "Asia/Dhaka")! }
+
+    private func screen<Content: View>(@ViewBuilder _ content: @escaping (CGFloat) -> Content) -> some View {
+        GeometryReader { g in
+            let w = g.size.width
+            ZStack {
+                RoundedRectangle(cornerRadius: w * 0.14, style: .continuous).fill(Color.black)
+                content(w)
+            }
+        }
+    }
+
+    private func clock(_ date: Date) -> some View {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = zone
+        let c = cal.dateComponents([.hour, .minute], from: date)
+        let h = c.hour ?? 0, m = c.minute ?? 0
+        let shownHour = info.clock24 ? h : (h % 12 == 0 ? 12 : h % 12)
+        let time = info.clock24 ? String(format: "%02d:%02d", shownHour, m) : String(format: "%d:%02d", shownHour, m)
+        let day = date.formatted(Date.FormatStyle(timeZone: zone).weekday(.wide))
+        let full = date.formatted(Date.FormatStyle(timeZone: zone).day().month(.wide).year())
+        return screen { w in
+            VStack(spacing: w * 0.03) {
+                Text(day).font(.system(size: w * 0.075, weight: .heavy, design: .rounded)).foregroundStyle(Theme.cheek(color))
+                HStack(alignment: .top, spacing: w * 0.025) {
+                    Text(time).font(.system(size: w * 0.26, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.white)
+                    if !info.clock24 {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("AM").foregroundStyle(h < 12 ? Color.white : Color.white.opacity(0.25))
+                            Text("PM").foregroundStyle(h >= 12 ? Theme.cheek(color) : Color.white.opacity(0.25))
+                        }
+                        .font(.system(size: w * 0.06, weight: .heavy, design: .rounded))
+                        .padding(.top, w * 0.04)
+                    }
+                }
+                .lineLimit(1).minimumScaleFactor(0.5)
+                Text(full).font(.system(size: w * 0.06, weight: .bold, design: .rounded)).foregroundStyle(Color.white.opacity(0.75))
+            }
+            .padding(w * 0.06)
+        }
+        .accessibilityLabel(Text("Clock showing \(time)"))
+    }
+
+    private func counter(_ mode: String, now: Date) -> some View {
+        let today = DateMath.today(in: info.tz, now: now)
+        var big = "", top = "", bottom = ""
+        if mode == "days", let start = info.start {
+            top = "Day"; big = DateMath.dayNumber(start: start, today: today).formatted(); bottom = "together"
+        } else if let base = info.anniversary ?? info.start, let next = DateMath.nextYearly(base, today: today) {
+            if next.days == 0 { top = "Happy"; big = "♥"; bottom = "anniversary!" }
+            else { top = next.days == 1 ? "day until our" : "days until our"; big = "\(next.days)"; bottom = "anniversary" }
+        }
+        return screen { w in
+            VStack(spacing: w * 0.03) {
+                Image(systemName: "heart.fill").font(.system(size: w * 0.08)).foregroundStyle(Theme.heart(color))
+                Text(top).font(.system(size: w * 0.07, weight: .bold, design: .rounded)).foregroundStyle(Color.white.opacity(0.6))
+                Text(big).font(.system(size: w * 0.22, weight: .black, design: .rounded).monospacedDigit()).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                Text(bottom).font(.system(size: w * 0.08, weight: .heavy, design: .rounded)).foregroundStyle(Theme.cheek(color))
+            }
+            .padding(w * 0.06)
+        }
+    }
+}
+
 /// The physical robot: white head, black ears, the LCD as its face.
 struct PandaHead: View {
     var code: String = "idle"
@@ -30,6 +138,8 @@ struct PandaHead: View {
     var size: CGFloat = 120
     var animated: Bool = true
     var online: Bool = true
+    /// When set and nothing is waiting (code "idle"), the head shows this display mode.
+    var idle: IdleInfo? = nil
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -43,16 +153,23 @@ struct PandaHead: View {
                 .fill(Color(hex: 0xFFFBFC))
                 .shadow(color: Theme.heart(color).opacity(0.35), radius: size * 0.08, y: size * 0.05)
                 .frame(width: size, height: size * 0.9)
-                .overlay(
-                    LcdFace(code: code, color: color, animated: animated && online)
-                        .frame(width: size * 0.66)
-                        .clipShape(RoundedRectangle(cornerRadius: size * 0.12, style: .continuous))
+                .overlay(screen
+                    .frame(width: size * 0.66)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.12, style: .continuous))
                 )
                 .offset(y: size * 0.14)
         }
         .frame(width: size, height: size * 1.04, alignment: .top)
         .saturation(online ? 1 : 0.4)
         .opacity(online ? 1 : 0.8)
+    }
+
+    @ViewBuilder private var screen: some View {
+        if code == "idle", let idle {
+            LcdIdle(info: idle, color: color, animated: animated && online)
+        } else {
+            LcdFace(code: code, color: color, animated: animated && online)
+        }
     }
 }
 

@@ -40,8 +40,12 @@ struct PandaProvider: TimelineProvider {
             } catch let error as PandaError {
                 if case .signedOut = error { signedIn = false }
             } catch {}
-            let entry = PandaEntry(date: Date(), snapshot: snap ?? .placeholder, signedIn: signedIn && snap != nil)
-            completion(Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(15 * 60))))
+            let shown = snap ?? .placeholder
+            let ok = signedIn && snap != nil
+            var entries = [PandaEntry(date: Date(), snapshot: shown, signedIn: ok)]
+            // A second entry flips a Panda to "offline" on time if its heartbeat stops.
+            if ok, let flip = shown.nextOfflineFlip { entries.append(PandaEntry(date: flip, snapshot: shown, signedIn: ok)) }
+            completion(Timeline(entries: entries, policy: .after(Date().addingTimeInterval(15 * 60))))
         }
     }
 }
@@ -69,6 +73,8 @@ struct PandasWidgetView: View {
 
     var body: some View {
         let s = entry.snapshot
+        let partnerOn = s.partnerIsOnline(at: entry.date)
+        let myOn = s.myIsOnline(at: entry.date)
         if !entry.signedIn {
             VStack(spacing: 6) {
                 LcdFace(code: "sleep", color: "pink", animated: false).frame(width: 56).clipShape(RoundedRectangle(cornerRadius: 12))
@@ -77,7 +83,7 @@ struct PandasWidgetView: View {
         } else if family == .systemSmall {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    mini(code: s.partnerOnline ? s.partnerScreen : "sleep", color: s.partnerColor, size: 54)
+                    mini(code: partnerOn ? s.partnerScreen : "sleep", color: s.partnerColor, size: 54)
                     Spacer(minLength: 0)
                     if s.unread > 0 {
                         Text("\(s.unread)").font(.caption.weight(.black)).foregroundStyle(.white)
@@ -85,7 +91,7 @@ struct PandasWidgetView: View {
                     }
                 }
                 Text("\(s.partnerName)’s Panda").font(.caption.weight(.heavy)).lineLimit(1)
-                presence(s.partnerOnline)
+                presence(partnerOn)
                 Text(s.unread > 0 ? "\(Expressions.emoji(s.oldestUnread ?? "")) new for you" : "Nothing waiting")
                     .font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink2).lineLimit(1)
             }
@@ -93,11 +99,11 @@ struct PandasWidgetView: View {
             HStack(spacing: 14) {
                 VStack(spacing: 4) {
                     HStack(spacing: 6) {
-                        mini(code: s.myOnline ? (s.oldestUnread.map { Expressions.isText($0) ? "TEXT" : $0 } ?? "idle") : "sleep", color: s.myColor, size: 52)
-                        mini(code: s.partnerOnline ? s.partnerScreen : "sleep", color: s.partnerColor, size: 52)
+                        mini(code: myOn ? (s.oldestUnread.map { Expressions.isText($0) ? "TEXT" : $0 } ?? "idle") : "sleep", color: s.myColor, size: 52)
+                        mini(code: partnerOn ? s.partnerScreen : "sleep", color: s.partnerColor, size: 52)
                     }
                     Text(s.unread > 0 ? "\(s.unread) new for you" : "All caught up").font(.caption.weight(.heavy))
-                    presence(s.partnerOnline, name: s.partnerName)
+                    presence(partnerOn, name: s.partnerName)
                 }
                 VStack(spacing: 6) {
                     ForEach([PandaExpression.love, .miss, .hug], id: \.self) { e in

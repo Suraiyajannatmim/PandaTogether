@@ -25,6 +25,11 @@ struct HomeView: View {
                     Text("\(greeting), \(store.me?.displayName ?? "")").font(.subheadline.weight(.bold)).foregroundStyle(Theme.ink2)
                     Text(unread.isEmpty ? "Your Pandas" : "\(partner) is waiting for you")
                         .font(.system(size: 30, weight: .black, design: .rounded))
+                    if store.offline {
+                        Label("Offline. Showing what was saved\(store.lastSynced.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "").",
+                              systemImage: "wifi.slash")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.warn).padding(.top, 4)
+                    }
                 }
 
                 // Both Pandas, showing what their real screens show.
@@ -65,6 +70,7 @@ struct HomeView: View {
                                 let r = Expressions.find(code)!
                                 let locked = r.proto > store.proto(theirs)
                                 Button {
+                                    guard sentCode == nil else { return }   // one send per tap
                                     sentCode = code
                                     Task {
                                         if await store.send(code) { store.show("\(r.label) is on its way to \(partner)’s Panda.") }
@@ -106,10 +112,14 @@ struct HomeView: View {
 
     private func pandaColumn(id: String, code: String, color: String, title: String) -> some View {
         let on = store.online(id)
+        let s = store.settings[id] ?? PandaSettings()
+        let idle = IdleInfo(mode: s.idle, clock24: s.clock24, tz: s.tz,
+                            start: store.couple?.relationshipStart, anniversary: store.couple?.anniversaryBase)
         return VStack(spacing: 6) {
-            PandaHead(code: on ? code : "sleep", color: color, size: 124, online: on)
+            PandaHead(code: on ? code : "sleep", color: color, size: 124, online: on, idle: idle)
             Text(title).font(.subheadline.weight(.heavy)).padding(.top, 8)
             PresenceLabel(online: on, lastSeen: store.status[id]?.lastSeen, now: store.now)
+            if on { Text(DisplayModeOption.title(s.idle)).font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink2) }
         }
         .frame(maxWidth: .infinity)
     }

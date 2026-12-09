@@ -22,6 +22,7 @@ struct Message: Codable, Identifiable, Equatable {
     var deliveryMode: String?
 
     var created: Date { PDate.parse(createdAt) ?? .distantPast }
+    var delivered: Date? { PDate.parse(deliveredAt) }
     var isQueued: Bool { deliveryMode == "queued" }
 }
 
@@ -167,8 +168,10 @@ struct OutboxItem: Codable, Identifiable, Equatable {
     let id: String
     let payload: String
     let createdAt: Date
-    var state: String        // "sending" | "failed"
+    var state: String        // "sending" | "sent" | "failed"
     var error: String?
+    var sentAt: Date? = nil
+    var retryable: Bool? = nil   // failed for lack of a connection: resent automatically when it returns
 }
 
 /// Parses Postgres/PostgREST timestamps ("2026-12-09T17:30:00.123456+00:00").
@@ -183,9 +186,22 @@ enum PDate {
         return f
     }
 
+    /// Accepts "2026-12-09T17:30:00.123456+00:00", "...Z", "2026-12-09 17:30:00+00" (Realtime) and "+0000" offsets.
     static func parse(_ s: String?) -> Date? {
-        guard var s, !s.isEmpty else { return nil }
+        guard var s = s?.trimmingCharacters(in: .whitespaces), s.count >= 19 else { return nil }
+        if s.count > 10, s[s.index(s.startIndex, offsetBy: 10)] == " " {
+            s.replaceSubrange(s.index(s.startIndex, offsetBy: 10)...s.index(s.startIndex, offsetBy: 10), with: "T")
+        }
         if s.hasSuffix("Z") { s = String(s.dropLast()) + "+00:00" }
+        // Normalise the offset to ±HH:MM.
+        let timePart = s[s.index(s.startIndex, offsetBy: 19)...]
+        if let sign = timePart.lastIndex(where: { $0 == "+" || $0 == "-" }) {
+            let off = String(s[s.index(after: sign)...]).replacingOccurrences(of: ":", with: "")
+            let hh = String(off.prefix(2)), mm = off.count >= 4 ? String(off.dropFirst(2).prefix(2)) : "00"
+            s = String(s[..<sign]) + String(s[sign]) + hh + ":" + mm
+        } else {
+            s += "+00:00"
+        }
         // Trim fractional seconds to milliseconds.
         if let dot = s.firstIndex(of: "."), let tz = s[dot...].firstIndex(where: { $0 == "+" || $0 == "-" }) {
             var frac = String(s[s.index(after: dot)..<tz])

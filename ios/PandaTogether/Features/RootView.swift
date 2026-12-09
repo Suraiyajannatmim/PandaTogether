@@ -2,7 +2,6 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject var store: AppStore
-    @EnvironmentObject var lock: AppLock
 
     var body: some View {
         ZStack {
@@ -11,10 +10,8 @@ struct RootView: View {
             case .notConfigured: NotConfiguredView()
             case .signedOut: LoginView()
             case .unlinked: UnlinkedView()
+            case .failed: LoadFailedView()
             case .ready: MainTabs()
-            }
-            if lock.locked && lock.enabled && store.phase == .ready {
-                LockView().transition(.opacity).zIndex(2)
             }
             if let toast = store.toast {
                 VStack {
@@ -84,7 +81,9 @@ struct LoginView: View {
     @State private var password = ""
     @State private var busy = false
     @State private var error: String?
-    @FocusState private var focused: Bool
+    @FocusState private var field: Field?
+
+    enum Field { case email, password }
 
     var body: some View {
         ScrollView {
@@ -101,39 +100,82 @@ struct LoginView: View {
                     TextField("Email", text: $email)
                         .textContentType(.username).keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.next)
+                        .focused($field, equals: .email)
+                        .onSubmit { field = .password }
                         .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.mist))
-                        .focused($focused)
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(field == .email ? store.accent : Theme.mist))
                     SecureField("Password", text: $password)
                         .textContentType(.password)
-                        .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.mist))
+                        .submitLabel(.go)
+                        .focused($field, equals: .password)
                         .onSubmit { Task { await submit() } }
+                        .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(field == .password ? store.accent : Theme.mist))
                     if let error {
                         Text(error).font(.subheadline.weight(.semibold)).foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
                     }
                     Button {
                         Task { await submit() }
                     } label: {
-                        Text(busy ? "Signing in…" : "Sign in")
-                            .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 15)
-                            .background(Theme.peony, in: Capsule()).foregroundStyle(.white)
+                        HStack(spacing: 8) {
+                            if busy { ProgressView().tint(.white) }
+                            Text(busy ? "Signing in…" : "Sign in")
+                        }
+                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 15)
+                        .background(canSubmit ? Theme.peony : Theme.ink2.opacity(0.35), in: Capsule()).foregroundStyle(.white)
                     }
-                    .disabled(busy || email.isEmpty || password.isEmpty)
-                    Text("Private app for Mim and Ashraful. Your session is kept in the iPhone Keychain.")
+                    .disabled(!canSubmit)
+                    Text("Private app for Mim and Ashraful. You stay signed in on this iPhone until you sign out.")
                         .font(.footnote).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
                 }
             }
             .padding(24)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.milk.ignoresSafeArea())
     }
 
+    private var canSubmit: Bool {
+        !busy && email.contains("@") && !password.isEmpty
+    }
+
     private func submit() async {
+        guard canSubmit else { return }
         busy = true; error = nil
+        field = nil
         do { try await store.signIn(email: email, password: password) }
         catch { self.error = error.localizedDescription }
         busy = false
+    }
+}
+
+/// Signed in, but the first load failed and there is nothing cached to show yet.
+struct LoadFailedView: View {
+    @EnvironmentObject var store: AppStore
+    @State private var busy = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            PandaHead(code: "sleep", color: store.color, size: 100, animated: true)
+            Text("Can’t reach PandaTogether").font(.title3.weight(.black))
+            Text("Check that this iPhone is online. You’re still signed in, and your Pandas keep working on their own.")
+                .multilineTextAlignment(.center).foregroundStyle(Theme.ink2)
+            Button {
+                busy = true
+                Task { await store.retryLoading(); busy = false }
+            } label: {
+                Text(busy ? "Trying…" : "Try again")
+                    .font(.headline).padding(.horizontal, 28).padding(.vertical, 13)
+                    .background(store.accent, in: Capsule()).foregroundStyle(.white)
+            }
+            .disabled(busy)
+            Button("Sign out") { Task { await store.signOut() } }.font(.subheadline).foregroundStyle(Theme.ink2)
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.milk.ignoresSafeArea())
     }
 }
 
@@ -142,6 +184,7 @@ struct NotConfiguredView: View {
         VStack(spacing: 14) {
             Image(systemName: "wrench.and.screwdriver.fill").font(.largeTitle)
             Text("Almost there").font(.title2.weight(.black))
+                .frame(maxWidth: .infinity)
             Text("Copy Config/Secrets.example.xcconfig to Config/Secrets.xcconfig, fill in your Supabase URL, publishable key and Vercel URL, then build again.")
                 .multilineTextAlignment(.center).foregroundStyle(Theme.ink2)
         }
@@ -155,9 +198,13 @@ struct UnlinkedView: View {
         VStack(spacing: 14) {
             Text("This account isn’t linked to a Panda").font(.title3.weight(.black))
             Text("Only Mim’s and Ashraful’s accounts can use PandaTogether.").foregroundStyle(Theme.ink2)
+                .multilineTextAlignment(.center)
+            Button("Check again") { Task { await store.retryLoading() } }.buttonStyle(.borderedProminent)
             Button("Sign out") { Task { await store.signOut() } }.buttonStyle(.bordered)
         }
         .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.milk.ignoresSafeArea())
     }
 }
 

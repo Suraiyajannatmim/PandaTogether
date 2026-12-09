@@ -4,7 +4,6 @@ import UserNotifications
 
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
-    @EnvironmentObject var lock: AppLock
     @State private var panda = ""
     @State private var notifyMessages = LocalNotifier.enabledForMessages
     @State private var notifyDates = LocalNotifier.enabledForDates
@@ -42,10 +41,6 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle("Lock with \(lock.biometryName)", isOn: $lock.enabled)
-            } header: { Text("Privacy") } footer: { Text("Asks for \(lock.biometryName) when you come back to the app after more than 10 seconds.") }
-
-            Section {
                 if notificationsAllowed == false {
                     Button("Allow notifications in Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -56,7 +51,7 @@ struct SettingsView: View {
                 Toggle("Anniversary and birthday reminders", isOn: $notifyDates)
                     .onChange(of: notifyDates) { _, v in
                         LocalNotifier.enabledForDates = v
-                        LocalNotifier.scheduleDateReminders(couple: store.couple, pinkName: store.ownerName(PandaDevice.pink.id), blueName: store.ownerName(PandaDevice.blue.id))
+                        LocalNotifier.scheduleDateReminders(couple: store.couple, pinkName: store.ownerName(PandaDevice.pink.id), blueName: store.ownerName(PandaDevice.blue.id), force: true)
                     }
             } header: { Text("Notifications") } footer: {
                 Text("Without a paid Apple membership there is no instant push. Messages notify instantly while the app is open, and otherwise when iOS runs a background refresh (often within an hour). Date reminders are scheduled on the phone and always arrive. For instant alerts when the app is closed, also install the web app (below) and turn on its notifications.")
@@ -125,7 +120,10 @@ struct DeviceStatusSection: View {
             LabeledContent("Not yet synced on the Panda", value: st?.outbox.map { "\($0) to send, \(st?.pendingAcks ?? 0) seen taps" } ?? "—")
             LabeledContent("Free memory", value: st?.freeHeap.map { "\($0 / 1024) KB" } ?? "—")
             LabeledContent("Offline delivery", value: (store.devices[id]?.queueEnabled ?? false) ? "On" : "Off (live only)")
-            LabeledContent("This app’s live updates", value: store.live ? "Real time" : "Every 20 seconds")
+            LabeledContent("This app’s live updates", value: store.offline ? "Offline" : (store.live ? "Real time" : "Every 20 seconds"))
+            if let synced = store.lastSynced {
+                LabeledContent("Last synced") { Text(synced, style: .relative) + Text(" ago") }
+            }
         } header: { Text("Status") }
     }
 }
@@ -138,6 +136,13 @@ struct DeviceSettingsView: View {
     @State private var busy = false
 
     init(deviceId: String) { self.deviceId = deviceId }
+
+    /// Starts editing from the saved settings, never from defaults (that would overwrite them on Save).
+    private func loadIfReady() {
+        guard !loaded, let saved = store.settings[deviceId] else { return }
+        s = saved
+        loaded = true
+    }
 
     /// True when nothing on this screen differs from what is saved (the display mode is edited elsewhere).
     private var unchanged: Bool {
@@ -184,7 +189,7 @@ struct DeviceSettingsView: View {
                     TimeRow(title: "From", hhmm: $s.night.start)
                     TimeRow(title: "Until", hhmm: $s.night.end)
                 }
-            } header: { Text("Night mode") } footer: { Text("A dim sleeping face; new messages still wake it. The screen has no brightness control wired, so darker colours are used instead.") }
+            } header: { Text("Night mode") } footer: { Text("Shows a dim sleeping face between these times; new messages still wake it. Brightness can’t be adjusted: the Panda’s screen has no backlight control wired, so night mode uses darker colours instead.") }
             Section {
                 ForEach([("tap1", "Single tap"), ("tap2", "Double tap"), ("tap3", "Triple tap"), ("hold", "Hold 2–3 seconds")], id: \.0) { key, label in
                     Picker(label, selection: Binding(get: { s.gestures[key] ?? "NONE" }, set: { s.gestures[key] = $0 })) {
@@ -204,10 +209,13 @@ struct DeviceSettingsView: View {
                     out.idle = store.settings[deviceId]?.idle ?? s.idle
                     Task { _ = await store.saveSettings(deviceId, out); busy = false }
                 }
-                .disabled(busy || unchanged)
+                .disabled(busy || !loaded || unchanged)
             }
         }
-        .onAppear { if !loaded { s = store.settings[deviceId] ?? PandaSettings(); loaded = true } }
+        .disabled(!loaded)
+        .overlay { if !loaded { ProgressView("Loading this Panda’s settings…") } }
+        .onAppear(perform: loadIfReady)
+        .onChange(of: store.settings[deviceId]) { _, _ in loadIfReady() }
     }
 }
 
@@ -395,11 +403,11 @@ struct DisplayModeOption: Identifiable {
         DisplayModeOption(id: "days", title: "Relationship day counter", detail: "Which day together it is today", symbol: "heart.text.square"),
         DisplayModeOption(id: "anniversary", title: "Anniversary countdown", detail: "Days until your next anniversary", symbol: "calendar.badge.clock"),
         DisplayModeOption(id: "sleep", title: "Sleeping mode", detail: "A sleeping panda, nothing else", symbol: "moon.zzz"),
+        DisplayModeOption(id: "rotate", title: "Rotate through all", detail: "Clock, day counter, face and countdown in turn", symbol: "arrow.triangle.2.circlepath"),
     ]
 
     static func title(_ id: String?) -> String {
         let id = id ?? PandaSettings().idle
-        if id == "rotate" { return "Rotate through all" }
         return all.first { $0.id == id }?.title ?? "Clock"
     }
 }
@@ -418,22 +426,28 @@ struct DisplayModeView: View {
     var body: some View {
         Form {
             Section {
+                HStack {
+                    Spacer()
+                    LcdIdle(info: IdleInfo(mode: current, clock24: store.settings[deviceId]?.clock24 ?? false,
+                                           tz: store.settings[deviceId]?.tz ?? "Asia/Dhaka",
+                                           start: store.couple?.relationshipStart, anniversary: store.couple?.anniversaryBase),
+                            color: PandaDevice.find(deviceId).color)
+                        .frame(width: 170)
+                    Spacer()
+                }
+                .listRowBackground(Color.clear)
+                .accessibilityHidden(true)
+            }
+            Section {
                 ForEach(DisplayModeOption.all) { option in
                     Button { choose(option.id) } label: { row(option) }
                         .disabled(saving != nil || store.settings[deviceId] == nil)
                         .accessibilityAddTraits(current == option.id ? .isSelected : [])
                 }
-                if current == "rotate" {
-                    HStack {
-                        Text("Rotate through all").foregroundStyle(Theme.ink)
-                        Spacer()
-                        Image(systemName: "checkmark").foregroundStyle(store.accent)
-                    }
-                }
             } header: {
                 Text(store.deviceName(deviceId))
             } footer: {
-                Text("A new message always replaces this screen until it is tapped as seen. The Panda keeps your choice after a restart.")
+                Text("A new message always replaces this screen until it is tapped as seen. The Panda keeps your choice after a restart. Night mode, if on, shows a sleeping face at night whatever is chosen here.")
             }
             if !hasStartDate && (current == "days" || current == "anniversary") {
                 Section {

@@ -76,9 +76,12 @@ struct PandaDevice {
     static func find(_ id: String?) -> PandaDevice { id == blue.id ? blue : pink }
     static func partner(of id: String) -> String { id == pink.id ? blue.id : pink.id }
 
-    /// Online only if the heartbeat is fresh (firmware polls every 60 s).
+    /// Same window as the web app (lib/expressions.js ONLINE_WINDOW_MS): firmware 6.1 checks in every 60 s.
+    static let onlineWindow: TimeInterval = 150
+
+    /// Online only if the heartbeat is fresh. A heartbeat slightly in the future (phone clock behind) counts as fresh.
     static func isFresh(_ lastSeen: String?, now: Date = Date()) -> Bool {
         guard let d = PDate.parse(lastSeen) else { return false }
-        return now.timeIntervalSince(d) < 150
+        return now.timeIntervalSince(d) < onlineWindow
     }
 }

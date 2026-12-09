@@ -9,8 +9,8 @@ struct PandaStatusIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let s = try await SnapshotLoader.fetch()
         s.save()
-        let partner = s.partnerOnline ? "\(s.partnerName)’s Panda is online" : "\(s.partnerName)’s Panda is offline"
-        let mine = s.myOnline ? "yours is online" : "yours is offline"
+        let partner = s.partnerIsOnline(at: Date()) ? "\(s.partnerName)’s Panda is online" : "\(s.partnerName)’s Panda is offline"
+        let mine = s.myIsOnline(at: Date()) ? "yours is online" : "yours is offline"
         let waiting = s.unread == 0 ? "Nothing new is waiting for you." : (s.unread == 1 ? "One message is waiting on your Panda." : "\(s.unread) messages are waiting on your Panda.")
         return .result(dialog: IntentDialog(stringLiteral: "\(partner), \(mine). \(waiting)"))
     }
