@@ -5,6 +5,11 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
 const root = new URL('../', import.meta.url);
 const template = readFileSync(new URL('firmware/template/panda_firmware.ino.in', root), 'utf8');
+// Arduino's sketch preprocessor can mistake inline struct methods for free
+// functions. Emit the gesture engine as a header, as the host tests do.
+const gestureBlock = /\/\/ BEGIN GESTURE\n([^\n]*\n)([\s\S]*?)\/\/ END GESTURE/;
+const gestureSource = template.match(gestureBlock)[2];
+const sketchTemplate = template.replace(gestureBlock, '#include "GestureEngine.h"');
 
 const devices = {
   PinkPanda: {
@@ -28,12 +33,18 @@ let stale = false;
 for (const [folder, d] of Object.entries(devices)) {
   const lines = Object.entries(d).filter(([k]) => k !== 'title').map(([k, v]) =>
     `#define ${k.padEnd(16)} ${/^0x/.test(v) ? v : JSON.stringify(v)}`);
-  const out = template.replace('@@TITLE_COMMENT@@', d.title).replace('@@IDENTITY@@', lines.join('\n'));
-  const file = new URL(`firmware/${folder}/${folder}.ino`, root);
-  const current = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  if (current !== out) {
-    stale = true;
-    if (!check) { writeFileSync(file, out); console.log('wrote', `firmware/${folder}/${folder}.ino`); }
+  const out = sketchTemplate.replace('@@TITLE_COMMENT@@', d.title).replace('@@IDENTITY@@', lines.join('\n'));
+  for (const [name, content] of [
+    [`${folder}.ino`, out],
+    ['GestureEngine.h', '#pragma once\n#include <stdint.h>\n' + gestureSource],
+  ]) {
+    const path = `firmware/${folder}/${name}`;
+    const file = new URL(path, root);
+    const current = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    if (current !== content) {
+      stale = true;
+      if (!check) { writeFileSync(file, content); console.log('wrote', path); }
+    }
   }
   const ex = new URL(`firmware/${folder}/secrets.example.h`, root);
   const exText = `// ${d.title} — private configuration TEMPLATE (placeholders only).

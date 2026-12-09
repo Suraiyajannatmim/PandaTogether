@@ -52,6 +52,12 @@
 #endif
 
 // Refuse to build with another Panda's secrets (the duplicated-identity bug).
+// Arduino inserts function prototypes before the first sketch function.
+struct Settings;
+struct Cmd;
+struct Face;
+enum Eye : uint8_t;
+
 constexpr bool sameStr(const char* a, const char* b) { return *a == *b && (*a == 0 || sameStr(a + 1, b + 1)); }
 static_assert(sameStr(SECRETS_DEVICE_ID, DEVICE_ID), "secrets.h belongs to the other Panda. Use this sketch folder's own secrets.h.");
 
