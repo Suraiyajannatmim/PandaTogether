@@ -10,3 +10,4 @@ secrets.h
 config.local.h
 .DS_Store
 npm-debug.log*
+previews/
