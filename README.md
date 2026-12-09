@@ -1,38 +1,87 @@
 # PandaTogether 🐼
 
-An open-source prototype for paired ESP32-S3 companion robots. A touch on one device sends a reaction to the other over TLS-secured MQTT; a mobile web interface adds custom messages and history.
+Two internet-connected panda robots for a couple, plus a private mobile app. A tap on one Panda appears on the other, in another house and on another Wi-Fi network, with delivery and "seen" receipts.
 
-## Status
+![The app](docs/images/app-screens.jpg)
 
-- Hardware prototype: touch reactions and ASCII text over MQTT tested on one pair.
-- Web MVP: email/password login, paired-account authorization, message storage and live MQTT publishing.
-- V5 backend: opt-in offline inbox, durable delivery/read acknowledgments, device authentication and touch-message API. Requires V5 firmware and integration testing before enabling the queue.
-- Not yet implemented: V5 device firmware in this repository, offline phone outbox, durable LCD seen notifications and 3D-printable enclosure.
+![The 20 expressions on the Panda’s screen](docs/images/lcd-expressions.png)
 
-## Architecture
+## What's here
 
-Phone → Next.js API → Supabase (RLS-protected history) → MQTT broker → receiving ESP32.
+| Part | Folder | Notes |
+|---|---|---|
+| Mobile app (installable PWA) | `app/`, `components/` | Next.js; Home, Messages, Expressions, Our space, Settings; light and dark mode; push notifications |
+| Server API | `app/api/` | Device API (protocol 6, V5-compatible), messages, settings, push, cron, diagnostics |
+| Database | `database/` | Supabase schema, the V5 queue migration, the **v6 upgrade** (additive), optional scheduler |
+| Firmware | `firmware/PinkPanda`, `firmware/BluePanda` | Complete sketches generated from one template |
+| Docs | `docs/` | [Firmware upload](docs/FIRMWARE.md), [deployment and credential rotation](docs/DEPLOYMENT.md), [device API](docs/device-api.md), [test report](docs/TESTING.md) |
 
-The backend validates a Supabase access token and derives the recipient from the user's linked device. MQTT credentials never go to the browser. MQTT broker acknowledgment is not a device receipt. Messages are saved before attempting delivery. Queue-enabled devices retrieve unread messages through a token-authenticated HTTPS endpoint; MQTT is a wake hint, not a receipt.
+## How it works
+
+```
+Panda ──HTTPS──▶ /api/device ──▶ Supabase (source of truth, RLS) ◀── app (/api/messages, realtime)
+  ▲                                     │
+  └──── MQTT over TLS (wake-up hints: QUEUE, SEEN, CONFIG) ◀── server publishes after saving
+```
+
+- Every message is saved first and then announced. MQTT only wakes the receiving Panda, and the database is the record, so a lost MQTT packet can't lose a message or create a duplicate.
+- Each Panda polls once a minute as its heartbeat. A Panda counts as online only if its last heartbeat is under 150 s old.
+- Unread messages stay on the Panda until it is tapped. Taps are stored on the device and synced when the connection returns.
+- New expression types are gated by each Panda's reported protocol, so a V5 Panda never receives something it can't draw.
 
 ## Hardware
 
-Two ESP32-S3 SuperMini boards, ST7789 240×240 displays, TTP223 capacitive touch sensors and 5 V USB power. For this prototype: display VCC 3.3 V, GND common, SCLK GPIO12, MOSI GPIO11, RST GPIO8, DC GPIO9, CS GPIO10; touch signal GPIO4 and power 3.3 V. Verify your display's backlight and pin labeling before wiring. Wi-Fi must support 2.4 GHz.
+ESP32-S3 SuperMini (4 MB flash), 1.54″ ST7789 240×240 IPS, TTP223B touch, USB-C power. The wiring is unchanged from V5:
 
-## Web setup
+| Part | GPIO |
+|---|---|
+| LCD CS | 10 |
+| LCD DC | 9 |
+| LCD RST | 8 |
+| LCD MOSI | 11 |
+| LCD SCLK | 12 |
+| Touch SIG | 4 |
 
-1. Install Node.js 22+ and run `npm install`.
-2. Copy `.env.example` to `.env.local`; fill values for your own deployment. Only the Supabase URL and publishable key are browser-visible. Do not use a service-role key in the browser.
-3. Use the database schema in [database/schema.sql](database/schema.sql) on a fresh Supabase project. Create two Auth users, then insert their UUIDs and display names in the profiles table, assigning PANDA_01 and PANDA_02. Disable public signup.
-4. Create a dedicated MQTT web publisher with publish-only permissions for both device inbox topics; deny other actions and topics. Device accounts should publish only to their partner and subscribe only to their own inbox. Use strong unique passwords and TLS.
-5. Run `npm run dev`. Open the displayed localhost URL, sign in and send a message while both devices are online. Use `npm run build` before deploying.
-6. For Vercel, import the repository and set the environment variables from the example in the dashboard. Never commit real values.
+Display rotation is 2. The backlight is not wired to a GPIO, so brightness can't be controlled; night mode uses darker colours instead.
 
-The current wire protocol uses LOVE, MISS, SORRY, KISS, HUG, MORNING, NIGHT or TEXT: followed by up to 80 printable ASCII characters. Messages are not retained on the broker. V5 adds QUEUE and SEEN:<uuid> MQTT hints. See [V5 device API](docs/v5-device-api.md) for the queue retrieval and acknowledgment protocol. Apply [the V5 migration](database/v5_queue.sql) and set the device tokens before enabling queues. The old firmware must stay on legacy mode.
+## Quick start (web)
+
+1. Node 22+, then `npm install`.
+2. `cp .env.example .env.local` and fill in your values. Only `NEXT_PUBLIC_*` values reach the browser.
+3. On an existing V5 project, run `database/v6_upgrade.sql` in the Supabase SQL editor. On a fresh project, run `schema.sql`, then `v5_queue.sql`, then `v6_upgrade.sql`, and create the two users and their profiles.
+4. `npm run dev`.
+
+To deploy, follow the staged rollout in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): database first, then a Preview deployment, then production, then the firmware one Panda at a time.
+
+## Installing the app on a phone
+
+- **iPhone:** open the site in Safari → Share → *Add to Home Screen*. Notifications need iOS 16.4+ and opening the app from the home screen.
+- **Android:** open it in Chrome → *Install app* (or ⋮ → *Add to Home screen*).
+
+The app stays signed in on each device. The server is ready for a future native app: everything it needs is behind the same token-authenticated JSON endpoints.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm test` | Web Push crypto (RFC 8291 vector), shared logic, gesture engine, consistency checks |
+| `npm run test:db` | Applies all migrations to a throwaway local PostgreSQL and checks RLS |
+| `npm run firmware` | Regenerates both sketches from the template |
+| `npm run check` | Database, app and firmware agree on all 20 expressions; identities are unique; no secrets are tracked |
+| `npm run preview:lcd` | Renders the firmware's screens to PNG on your computer |
+| `npm run secrets` | Prints fresh tokens, passwords and VAPID keys for a rotation |
 
 ## Security
 
-Keep local firmware credentials and private configuration out of version control. Public source code does not grant access to any specific deployed device or account. Rotate any exposed or weak secrets before deployment. TLS protects transit; the broker/database operators may access plaintext. This prototype does not implement end-to-end encryption.
+- The repository is public; the system is private. Credentials live only in Vercel environment variables, the Supabase vault and each Panda's git-ignored `secrets.h`.
+- Public sign-up should stay disabled. In addition, every table is protected by Row Level Security that requires a linked profile, so a stray account sees nothing.
+- The browser gets only the Supabase URL, the publishable key and the VAPID public key. Device tokens, the Supabase secret key and MQTT passwords never leave the server.
+- Device tokens are per Panda and compared in constant time. Both firmware and server reject one Panda using the other's credentials, and the server flags two boards using one identity.
+- Payloads are validated in the app, the API, the database constraint and the firmware. Sending is rate-limited per Panda. Push endpoints are restricted to known push services.
+- TLS is verified everywhere, with pinned root CAs on the Pandas.
+- See [credential rotation](docs/DEPLOYMENT.md#credential-rotation).
+
+This is not end-to-end encrypted: the database and broker operators can read message contents.
 
 ## License
 
